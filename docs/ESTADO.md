@@ -1,8 +1,8 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-13 (hora de Bolivia) · **Versión actual:** 0.6.0 (esquema SQLite v4, contrato 1.5.0, modelo `poly-updown-model-1.0.0`, motor `poly-backtest-1.3.0`)
+**Última actualización:** 2026-12-14 · **Versión actual:** 0.7.0 (esquema SQLite v5, contrato 1.8.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
 
-## Sin publicar (rama `fix/modelo-updown`) — corrección del modelo y del backtest
+## Novedades 0.7.0 (rama `fix/modelo-updown`) — modelo corregido, piloto de último minuto y medición
 
 Contrato 1.8.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`, esquema SQLite v5. Motivos y medidas en `docs/DECISIONES.md` D25 a D27.
 
@@ -131,6 +131,8 @@ Carpeta: `releases/<versión>/` dentro del proyecto. Instalación por usuario; r
 | 0.4.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `df5aa2bc0b47d3c74326ec4fc9d38b9a128f01b0a73cd0c54aeee0f49c5f0fb7` | 250,9 MB |
 | 0.5.0 | `releases/0.5.0/POLY-Setup-0.5.0.exe` | `4a4309263daba5dcde8b70ce65270683639ccd6b8af021ecd99bd6927709c5ed` | 121,6 MB |
 | 0.5.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `77c9aac3990f61093276c9ed8166c1ad7f42f5722b56e185752f210dda259d98` | 250,9 MB |
+| **0.7.0** | `POLY-Setup-0.7.0.exe` (GitHub Releases, `v0.7.0`) | `873b9feaf29c4ffd5837f95ba1d358e9cf3b366ef1536d7784336b451393484e` | 122,5 MB |
+| **0.7.0** | `POLY.exe` instalado | `f3c950b72710d7b36c2460db44c3954b9b1e1280df8bb5dc32530696d3928959` | 250,9 MB |
 | **0.6.0** | `releases/0.6.0/POLY-Setup-0.6.0.exe` | `9ec809b08e78cb6133ee273243096eb2547368e480fd0e2ece3f49a908d08ddd` | 121,6 MB |
 | **0.6.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `29db21d3d8818107456c6f4e97ec7e5c3b655b9ba6a475b3ad05a14a05ba9923` | 250,9 MB |
 

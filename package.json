@@ -1,7 +1,7 @@
 {
   "name": "poly",
   "productName": "POLY",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "POLY — analizador personal de mercados de Polymarket (solo lectura, sin órdenes reales).",
   "author": "POLY",
   "license": "UNLICENSED",

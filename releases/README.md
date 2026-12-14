@@ -1,5 +1,9 @@
 # Instaladores de POLY
 
+**Desde la 0.7.0** el instalador completo está en [GitHub Releases](https://github.com/samiljimenezy/Poly/releases), sin partir. Aquí sólo quedan las notas y la huella.
+
+## Versión 0.6.0, partida
+
 GitHub no admite archivos de más de 100 MB y el instalador pesa ~121 MB, por eso aquí va **partido en 2 trozos**.
 
 ## POLY 0.6.0 (`releases/0.6.0/`)
