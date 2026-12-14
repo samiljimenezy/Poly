@@ -122,7 +122,7 @@ async function start() {
   // Programador de predicciones automáticas (forward test). Sólo mientras la app está abierta.
   const fwTimer = setInterval(() => {
     core?.forward.tick().then((r) => {
-      if (r.recorded || r.resolved) win?.webContents.send('poly:progress', { task: 'forward', done: r.recorded, total: r.resolved });
+      if (r.recorded || r.resolved || r.traded) win?.webContents.send('poly:progress', { task: 'forward', done: r.recorded, total: r.resolved });
     }).catch((e) => log('warn', `forward tick: ${(e as Error).message}`));
   }, 5000);
   app.on('before-quit', () => clearInterval(fwTimer));

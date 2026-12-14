@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.6.0
+# Contratos de datos — versión 1.7.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.6.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.7.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -209,6 +209,14 @@ Series de tokens de datasets Up/Down: `t` = instante observado y `resolution_sec
 
 **Compatibilidad**: los datasets Up/Down anteriores se pueden abrir, pero sus ventanas se excluyen con motivo (precio atrasado o sin promedio). Hay que reconstruirlos. «Reproducir corrida» de corridas anteriores dará otro hash.
 
+## Piloto: último minuto y frenos (1.7.0)
+
+`AutoConfig.trade_mode` admite `'late'` (por defecto en instalaciones nuevas; las configuraciones guardadas conservan su modo). Añade `late_from_seconds` (60), `late_to_seconds` (15), `late_min_prob` (0,9), `max_daily_loss` (decimal string, '50'; '0' = sin límite) y `max_loss_streak` (4; 0 = sin límite).
+
+`fw.brakes()` y `fw.resumeBrakes()` → `BrakeStatus { paused, reason, pnl, open_cost, loss_streak }`. La reanudación se guarda en `settings.autopilot_brakes_reset`.
+
+En `updown_predictions`, `inputs.paper` es la nota del piloto y se actualiza mientras vigila; la predicción sigue siendo inmutable.
+
 ## Exportación (`poly-export`)
 
 `{ format: 'poly-export', schema_version, app_version, exported_at_utc, tables: { watchlist, notes, market_snapshots, rules_snapshots, rules_interpretations, analyses, paper_trades, resolutions, datasets, backtest_runs, settings } }`. Sin secretos (POLY no guarda ninguno). La importación rechaza esquemas más nuevos que el instalado.
@@ -221,6 +229,7 @@ Series de tokens de datasets Up/Down: `t` = instante observado y `resolution_sec
 | 1.3.0 | 2026-12-13 | Dinero ficticio (cuenta, movimientos, posiciones), auto-operar de POLY con saldo, capital en backtest. |
 | 1.4.0 | 2026-12-13 | Piloto automático: modos `edge`/`direction`, precio máximo, confianza mínima; `fw.activity`, `fw.schedule`. |
 | 1.5.0 | 2026-12-14 | Actualización manual desde archivo: `InstallerCandidate`, `InstallerInfo`, `updates.pickInstaller/scanInstallers/inspect/install`. |
+| 1.7.0 | 2026-12-14 | Piloto: modo `late`, frenos, `fw.brakes`, `fw.resumeBrakes`. |
 | 1.6.0 | 2026-12-14 | Promedios de la referencia (`opening_average`, `final_seconds`), `expected_final`, `basis_bps`, `reference_to_beat`; series de tokens Up/Down sin liquidación ni atraso. |
 | 1.2.0 | 2026-12-13 | Predicción POLY (modelo, recomendación), forward test (`updown_predictions`), señal `model` y `model_eval`; motor `poly-backtest-1.2.0`. |
 | 1.1.0 | 2026-12-13 | Up/Down: `UpDownWindow`, referencias de dataset, reglas de decisión en segundos, señal `underlying_move`, motor `poly-backtest-1.1.0`. Compatible hacia atrás: datasets/estrategias 1.0.0 siguen siendo válidos. |

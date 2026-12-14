@@ -6,7 +6,7 @@ import type { UpDownLive } from '../../services/updown';
 import { Badge, Card, DataStamp, Empty, ErrorBox, Field, Flash, Icon, LineChart, Loading, Modal, Notice, PageHeader, Reliability, Seg, Spark, useToast } from '../ui';
 import type { PaperPosition } from '../../services/paper';
 import type { LivePrediction } from '../../services/updown';
-import type { AutoConfig, PredictionRow } from '../../services/forward';
+import type { AutoConfig, BrakeStatus, PredictionRow } from '../../services/forward';
 
 type Asset = 'btc' | 'eth' | 'sol' | 'xrp';
 type Interval = '5m' | '15m';
@@ -593,7 +593,16 @@ function TradeBox({ asset, interval, cur, remaining, onDone }: { asset: Asset; i
   );
 }
 
-interface AutoCfg extends AutoConfig { trade_mode: 'edge' | 'direction'; max_entry_price: number; min_confidence: number }
+type AutoCfg = AutoConfig;
+const MODE_HINT: Record<AutoCfg['trade_mode'], string> = {
+  late: 'Vigila el tramo final y compra una sola vez, si la probabilidad y la ventaja tras comisión llegan al mínimo.',
+  edge: 'Decide una vez: sólo compra si la ventaja tras comisión ≥ mínimo.',
+  direction: 'Compra casi cada ventana el lado más probable. Más operaciones, la comisión pesa: mide si gana.',
+};
+const modeText = (c: AutoCfg) =>
+  c.trade_mode === 'late' ? `Modo: último minuto (P ≥ ${Math.round(c.late_min_prob * 100)} %, de ${c.late_from_seconds} a ${c.late_to_seconds} s del cierre)`
+  : c.trade_mode === 'edge' ? 'Modo: sólo con ventaja'
+  : `Modo: seguir la predicción (P ≥ ${Math.round(50 + c.min_confidence * 50)} %, precio ≤ ${c.max_entry_price.toFixed(2)})`;
 const ALL_PAIRS = (['btc', 'eth', 'sol', 'xrp'] as Asset[]).flatMap((a) => (['5m', '15m'] as Interval[]).map((i) => `${a}:${i}`));
 
 function Autopilot({ nowSec }: { nowSec: number }) {
@@ -601,7 +610,9 @@ function Autopilot({ nowSec }: { nowSec: number }) {
   const [cfg, setCfg] = useState<AutoCfg | null>(null);
   const [sched, setSched] = useState<{ pair: string; next_decision_sec: number }[]>([]);
   const [open, setOpen] = useState(false);
+  const [brakes, setBrakes] = useState<BrakeStatus | null>(null);
   const load = () => {
+    call<BrakeStatus>('fw.brakes').then(setBrakes).catch(() => {});
     call<AutoCfg>('fw.config').then(setCfg).catch(() => {});
     call<{ pair: string; next_decision_sec: number }[]>('fw.schedule').then(setSched).catch(() => {});
   };
@@ -625,17 +636,25 @@ function Autopilot({ nowSec }: { nowSec: number }) {
             <div style={{ fontWeight: 700 }}>{on ? <span class="acc"><span class="live-badge" /> POLY opera solo con tu dinero ficticio</span> : 'Piloto automático apagado'}</div>
             <div class="small muted">
               {on
-                ? <>{cfg.trade_mode === 'edge' ? 'Modo: sólo con ventaja' : `Modo: seguir la predicción (P ≥ ${Math.round(50 + cfg.min_confidence * 50)} %, precio ≤ ${cfg.max_entry_price.toFixed(2)})`} · {cfg.stake_mode === 'fixed' ? `${cfg.stake} USDC` : `${cfg.stake_percent} % del saldo`} por operación · {cfg.pairs.map((p) => p.replace(':', ' ').toUpperCase()).join(', ')}{next ? <> · próxima decisión <b>{next.pair.replace(':', ' ').toUpperCase()}</b> en <b class="acc">{mmss(secs)}</b></> : null}</>
+                ? <>{modeText(cfg)} · {cfg.stake_mode === 'fixed' ? `${cfg.stake} USDC` : `${cfg.stake_percent} % del saldo`} por operación · {cfg.pairs.map((p) => p.replace(':', ' ').toUpperCase()).join(', ')}{next ? <> · próxima decisión <b>{next.pair.replace(':', ' ').toUpperCase()}</b> en <b class="acc">{mmss(secs)}</b></> : null}</>
                 : 'Enciéndelo para que POLY decida y opere en cada ventana sin que pulses nada. Funciona mientras POLY esté abierto (puede estar minimizado).'}
             </div>
           </div>
         </div>
         <button class="btn sm ghost" onClick={() => setOpen(!open)}>{open ? 'Cerrar ajustes' : 'Ajustes del piloto'}</button>
       </div>
+      {on && brakes && (brakes.paused ? (
+        <div class="row between wrap mt">
+          <Notice tone="warn"><b>Piloto en pausa:</b> {brakes.reason}. Se reanuda solo a las 00:00 UTC.</Notice>
+          <button class="btn sm" onClick={() => call<BrakeStatus>('fw.resumeBrakes').then((b) => { setBrakes(b); toast('Piloto reanudado: los frenos cuentan desde ahora'); }).catch((e) => toast((e as Error).message, true))}>Reanudar ahora</button>
+        </div>
+      ) : (
+        <div class="tiny dim mt">Frenos · hoy {signed(brakes.pnl)} USDC{Number(cfg.max_daily_loss) > 0 ? ` (límite −${cfg.max_daily_loss})` : ' (sin límite diario)'} · {brakes.loss_streak} pérdida(s) seguidas{cfg.max_loss_streak > 0 ? ` de ${cfg.max_loss_streak}` : ''}</div>
+      ))}
       {open && (
         <div class="grid g3 mt" style={{ alignItems: 'start' }}>
-          <Field label="Modo" hint={cfg.trade_mode === 'edge' ? 'Recomendado: sólo compra si la ventaja tras comisión ≥ mínimo. Opera poco.' : 'Compra casi cada ventana el lado más probable. Más operaciones, la comisión pesa: mide si gana.'}>
-            <Seg value={cfg.trade_mode} options={[['edge', 'Sólo con ventaja'], ['direction', 'Seguir la predicción']]} onChange={(m) => save({ ...cfg, trade_mode: m })} />
+          <Field label="Modo" hint={MODE_HINT[cfg.trade_mode]}>
+            <Seg value={cfg.trade_mode} options={[['late', 'Último minuto'], ['edge', 'Sólo con ventaja'], ['direction', 'Seguir la predicción']]} onChange={(m) => save({ ...cfg, trade_mode: m })} />
           </Field>
           <Field label="Tamaño por operación">
             <div class="row">
@@ -650,6 +669,23 @@ function Autopilot({ nowSec }: { nowSec: number }) {
               <label key={pp} class="check tiny"><input type="checkbox" checked={cfg.pairs.includes(pp)} onChange={(e) => save({ ...cfg, pairs: (e.target as HTMLInputElement).checked ? [...cfg.pairs, pp] : cfg.pairs.filter((x) => x !== pp) })} />{pp.replace(':', ' ').toUpperCase()}</label>
             ))}</div>
           </Field>
+          {cfg.trade_mode === 'late' && (
+            <>
+              <Field label="Probabilidad mínima (%)" hint="Del lado que compraría"><input class="input" type="number" min="50" max="99" step="1" value={Math.round(cfg.late_min_prob * 100)} onChange={(e) => save({ ...cfg, late_min_prob: Number((e.target as HTMLInputElement).value) / 100 })} /></Field>
+              <Field label="Vigila desde / hasta (s del cierre)" hint="Revisa cada 5 s. Mínimo 10 s para que dé tiempo a comprar.">
+                <div class="row">
+                  <input class="input" type="number" min="15" max="290" value={cfg.late_from_seconds} onChange={(e) => save({ ...cfg, late_from_seconds: Number((e.target as HTMLInputElement).value) })} />
+                  <input class="input" type="number" min="10" max="285" value={cfg.late_to_seconds} onChange={(e) => save({ ...cfg, late_to_seconds: Number((e.target as HTMLInputElement).value) })} />
+                </div>
+              </Field>
+            </>
+          )}
+          <Field label="Frenos: pérdida diaria (USDC) / pérdidas seguidas" hint="0 = sin límite. Pausan el piloto hasta las 00:00 UTC.">
+            <div class="row">
+              <input class="input" value={cfg.max_daily_loss} onChange={(e) => save({ ...cfg, max_daily_loss: (e.target as HTMLInputElement).value })} />
+              <input class="input" type="number" min="0" max="100" value={cfg.max_loss_streak} onChange={(e) => save({ ...cfg, max_loss_streak: Number((e.target as HTMLInputElement).value) })} />
+            </div>
+          </Field>
           {cfg.trade_mode === 'direction' ? (
             <>
               <Field label="Probabilidad mínima" hint="P del lado elegido"><input class="input" type="number" min="50" max="99" step="1" value={Math.round(50 + cfg.min_confidence * 50)} onChange={(e) => save({ ...cfg, min_confidence: Math.min(Math.max((Number((e.target as HTMLInputElement).value) - 50) / 50, 0), 0.98) })} /></Field>
@@ -658,7 +694,7 @@ function Autopilot({ nowSec }: { nowSec: number }) {
           ) : (
             <Field label="Ventaja mínima (¢ por participación)"><input class="input" type="number" min="0" step="0.5" value={Number(cfg.min_edge) * 100} onChange={(e) => save({ ...cfg, min_edge: String(Number((e.target as HTMLInputElement).value) / 100) })} /></Field>
           )}
-          <Field label="Decide a (s) del cierre" hint="5 m / 15 m">
+          <Field label={cfg.trade_mode === 'late' ? 'Registra la predicción a (s) del cierre' : 'Decide a (s) del cierre'} hint="5 m / 15 m">
             <div class="row">
               <input class="input" type="number" min="10" max="290" value={cfg.seconds_before_close['5m']} onChange={(e) => save({ ...cfg, seconds_before_close: { ...cfg.seconds_before_close, '5m': Number((e.target as HTMLInputElement).value) } })} />
               <input class="input" type="number" min="10" max="890" value={cfg.seconds_before_close['15m']} onChange={(e) => save({ ...cfg, seconds_before_close: { ...cfg.seconds_before_close, '15m': Number((e.target as HTMLInputElement).value) } })} />

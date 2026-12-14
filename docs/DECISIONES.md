@@ -131,3 +131,11 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - **Fuga del resultado**: el histórico de un mercado resuelto termina con un punto de liquidación (0/1) que puede llevar hora anterior al cierre (123 de 576 ventanas). Se descarta junto al último tick.
 - El marcador sólo cuenta predicciones de la versión actual del modelo; las anteriores se conservan en la base.
 - **Qué NO demuestra**: en la misma muestra, el modelo corregido empata con el mercado en Brier. No hay evidencia de ventaja tras comisiones.
+
+## D26 · Compra automática del último minuto y frenos (2026-12-14, contrato 1.7.0)
+- Petición de los usuarios: comprar solo cuando la confianza supere un mínimo cerca del cierre. Sólo con **dinero ficticio**.
+- Modo `late`: reevalúa cada 5 s entre 60 y 15 s antes del cierre y compra como máximo una vez por ventana. Exige a la vez probabilidad ≥ 90 %, ventaja ≥ mínimo calculada con el coste real por participación (libro recorrido + comisión) y libro suficiente para todo el importe. Si los datos llegan fuera del tramo, no compra.
+- Frenos en todos los modos: pérdida máxima diaria (50 USDC; cuenta las posiciones abiertas como perdidas, por lo que no se rebasa) y 4 pérdidas seguidas. El día es UTC; el usuario puede reanudar antes. No cuentan las compras manuales.
+- Los pares se revisan en paralelo: con cuatro pares, la revisión en vivo bajó de 3,5 s (máx. 11,3) a 1,9 s de mediana (máx. 4,5).
+- **Límite observado en vivo (2026-12-14)**: en 6 ventanas × 4 pares no hubo ninguna compra. Cuando el resultado está casi decidido, el libro del lado probable suele quedarse sin vendedores (p. ej. 99 bids a 0,99 y 0 asks), comprobado en la respuesta directa de `/books`. Una probabilidad ≥ 90 % a menudo no se puede comprar.
+- Los valores por defecto son un punto de partida sin validar. El backtest no puede probar decisiones entre minutos: este modo se mide en vivo.

@@ -46,9 +46,12 @@ type SecondsFetcher = (from: number, to: number) => Promise<SecondPrice[]>;
 export async function loadTwapReference(provider: MarketProvider, w: UpDownWindow, now: number, fetchSeconds: SecondsFetcher = (a, b) => provider.getReferenceSeconds(w.asset, a, b)): Promise<TwapReference> {
   const L = twapSecondsOf(w);
   if (!(L > 0) || now < w.start_sec) return {};
-  const opening = averageSeconds(await fetchSeconds(w.start_sec - L, w.start_sec), w.start_sec - L, w.start_sec);
   const from = w.end_sec - L;
-  const final_seconds = now > from ? await fetchSeconds(from, Math.min(now, w.end_sec)) : undefined;
+  const [openingSeconds, final_seconds] = await Promise.all([
+    fetchSeconds(w.start_sec - L, w.start_sec),
+    now > from ? fetchSeconds(from, Math.min(now, w.end_sec)) : undefined,
+  ]);
+  const opening = averageSeconds(openingSeconds, w.start_sec - L, w.start_sec);
   return { opening_average: opening ?? undefined, final_seconds };
 }
 

@@ -104,6 +104,8 @@ export function createCore(o: CoreOptions) {
     'fw.tick': () => forward.tick(),
     'fw.activity': (a) => forward.activity(a?.limit ?? 30),
     'fw.schedule': () => forward.schedule(),
+    'fw.brakes': () => forward.brakes(),
+    'fw.resumeBrakes': () => forward.resumeBrakes(),
     'paper.summary': () => paper.summary(),
     'paper.deposit': (a) => paper.deposit(a.amount),
     'paper.withdraw': (a) => paper.withdraw(a.amount),

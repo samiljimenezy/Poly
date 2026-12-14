@@ -59,3 +59,12 @@ describe('cliente HTTP', () => {
     await expect(c.getJson('https://x.test/a')).rejects.toMatchObject({ kind: 'parse' });
   });
 });
+
+describe('intervalo por host con peticiones simultáneas', () => {
+  it('reparte los turnos en vez de enviarlas todas a la vez', async () => {
+    const waits: number[] = [];
+    const http = new HttpClient((async () => new Response('{}', { status: 200 })) as never, { minIntervalMs: 150, now: () => 1000, sleep: async (ms) => { waits.push(ms); } });
+    await Promise.all([1, 2, 3].map(() => http.getJson('https://x.test/a')));
+    expect(waits).toEqual([150, 300]);
+  });
+});

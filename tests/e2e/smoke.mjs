@@ -43,6 +43,7 @@ await win.click('button:has-text("PILOTO OFF")');
 await win.waitForSelector('button:has-text("PILOTO ON")');
 ok('Piloto automático: apagar y encender', true);
 await win.click('button:has-text("Ajustes del piloto")');
+ok('Piloto: modo último minuto por defecto con frenos visibles', (await win.isVisible('text=Modo: último minuto')) && (await win.isVisible('text=Frenos · hoy')));
 await win.click('.seg button:has-text("Seguir la predicción")');
 await win.waitForSelector('text=Modo: seguir la predicción');
 ok('Piloto: cambiar a modo seguir la predicción', true);

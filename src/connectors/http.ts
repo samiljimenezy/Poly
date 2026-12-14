@@ -57,9 +57,11 @@ export class HttpClient {
 
   private async throttle(host: string) {
     const last = this.lastRequestAt.get(host) ?? 0;
-    const wait = last + this.minIntervalMs - this.now();
-    if (wait > 0) await this.sleep(wait);
-    this.lastRequestAt.set(host, this.now());
+    const now = this.now();
+    // Reserva el turno antes de esperar: las peticiones simultáneas también respetan el intervalo por host.
+    const slot = Math.max(now, last + this.minIntervalMs);
+    this.lastRequestAt.set(host, slot);
+    if (slot > now) await this.sleep(slot - now);
   }
 
   async getJson<T = unknown>(url: string): Promise<T> {
