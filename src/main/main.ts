@@ -1,0 +1,291 @@
+/**
+ * Proceso principal de Electron. Responsabilidades: ventana segura, base de datos en userData,
+ * validación IPC, diálogos del sistema y ciclo de vida. La lógica vive en src/services.
+ */
+import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { FixtureProvider } from '../connectors/fixtures';
+import { HttpClient } from '../connectors/http';
+import { PolymarketProvider } from '../connectors/polymarket';
+import { createCore, type Core } from '../services/core';
+import { ENGINE_VERSION } from '../backtest/engine';
+import { FORMULA_VERSION } from '../analytics/engine';
+import { CONTRACT_VERSION, type AppInfo } from '../shared/contracts';
+import { Db, MigrationError } from '../storage/db';
+import { createLogger } from './log';
+import { schemas, type Method } from './ipc-schemas';
+import { inspectInstaller, scanInstallers } from '../updates/localInstaller';
+
+declare const __APP_VERSION__: string;
+declare const __BUILD_DATE__: string;
+
+const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : app.getVersion();
+const BUILD_DATE = typeof __BUILD_DATE__ !== 'undefined' ? __BUILD_DATE__ : 'desarrollo';
+
+// Datos del usuario SIEMPRE fuera de la instalación: %APPDATA%\POLY
+app.setName('POLY');
+app.commandLine.appendSwitch('lang', 'es');
+// Sin tráfico de red ajeno a la API pública: desactiva el actualizador de componentes de Chromium.
+app.commandLine.appendSwitch('disable-component-update');
+if (process.env.POLY_USER_DATA) app.setPath('userData', process.env.POLY_USER_DATA);
+const dataDir = app.getPath('userData');
+const dbPath = path.join(dataDir, 'poly.sqlite');
+const backupDir = path.join(dataDir, 'backups');
+const log = createLogger(path.join(dataDir, 'logs'));
+
+let core: Core | null = null;
+let db: Db | null = null;
+let win: BrowserWindow | null = null;
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+    }
+  });
+  app.whenReady().then(start).catch((e) => fatal('Error al iniciar POLY', e));
+}
+
+function fatal(title: string, e: unknown) {
+  const msg = e instanceof MigrationError
+    ? `${e.message}${e.backupPath ? `\n\nCopia de seguridad: ${e.backupPath}` : ''}\n\nTus datos están en: ${dbPath}`
+    : `${(e as Error)?.message ?? e}`;
+  log('error', `${title}: ${msg}`);
+  dialog.showErrorBox(title, msg);
+  app.exit(1);
+}
+
+function isDemo(): boolean {
+  return core?.data.getSettings().demo_mode === '1';
+}
+
+function makeProvider(demo: boolean) {
+  if (demo) return new FixtureProvider();
+  // POLY_SIMULATE_OFFLINE=1: sólo para pruebas del estado "sin conexión" (simula fallo de red inmediato).
+  const fetchImpl = process.env.POLY_SIMULATE_OFFLINE === '1'
+    ? async () => { throw new TypeError('fetch failed (red desactivada para pruebas)'); }
+    : globalThis.fetch;
+  const http = new HttpClient(fetchImpl as never, { log: (m) => log('warn', m) });
+  return new PolymarketProvider(http);
+}
+
+async function start() {
+  Menu.setApplicationMenu(null);
+  const wasm = fs.readFileSync(path.join(__dirname, 'sql-wasm.wasm'));
+  try {
+    db = await Db.open({ filePath: dbPath, backupDir, wasmBinary: wasm, appVersion: APP_VERSION });
+  } catch (e) {
+    return fatal('No se pudo abrir la base de datos de POLY', e);
+  }
+  if (db.lastBackupPath) log('info', `Migración v${db.migratedFrom}→v${db.migratedTo}; copia en ${db.lastBackupPath}`);
+  db.run('INSERT OR REPLACE INTO app_meta(key, value) VALUES (?,?)', ['last_app_version', APP_VERSION]);
+
+  core = createCore({
+    db,
+    provider: new FixtureProvider(),
+    appVersion: APP_VERSION,
+    log,
+    onProgress: (task, done, total) => win?.webContents.send('poly:progress', { task, done, total }),
+  });
+  // --demo / POLY_DEMO=1 sólo fijan el ajuste inicial; luego se puede cambiar desde Ajustes.
+  if (process.argv.includes('--demo') || process.env.POLY_DEMO === '1') core.data.setSetting('demo_mode', '1');
+  core.setProvider(makeProvider(isDemo()));
+  log('info', `POLY ${APP_VERSION} iniciado. Fuente: ${core.ctx.provider.source}. Datos: ${dataDir}`);
+
+  // Seguridad: denegar permisos, navegación y ventanas nuevas.
+  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+  app.on('web-contents-created', (_e, wc) => {
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (ev) => ev.preventDefault());
+  });
+
+  ipcMain.handle('poly:invoke', async (_e, method: string, args: unknown) => {
+    try {
+      if (!(method in schemas)) throw Object.assign(new Error(`Método no permitido: ${method}`), { kind: 'validation' });
+      const parsed = schemas[method as Method].safeParse(args);
+      if (!parsed.success) throw Object.assign(new Error(`Entrada inválida: ${parsed.error.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ')}`), { kind: 'validation' });
+      const data = await handle(method as Method, parsed.data);
+      return { ok: true, data };
+    } catch (e) {
+      const err = e as Error & { kind?: string };
+      if (err.name !== 'ValidationError' && err.kind !== 'validation') log('error', `${method}: ${err.message}`);
+      return { ok: false, error: { kind: err.kind ?? (err.name === 'ValidationError' ? 'validation' : 'error'), message: err.message } };
+    }
+  });
+
+  createWindow();
+  // Programador de predicciones automáticas (forward test). Sólo mientras la app está abierta.
+  const fwTimer = setInterval(() => {
+    core?.forward.tick().then((r) => {
+      if (r.recorded || r.resolved) win?.webContents.send('poly:progress', { task: 'forward', done: r.recorded, total: r.resolved });
+    }).catch((e) => log('warn', `forward tick: ${(e as Error).message}`));
+  }, 5000);
+  app.on('before-quit', () => clearInterval(fwTimer));
+  app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
+}
+
+function appInfo(): AppInfo {
+  return {
+    version: APP_VERSION,
+    build_date_utc: BUILD_DATE,
+    engine_version: ENGINE_VERSION,
+    formula_version: FORMULA_VERSION,
+    contract_version: CONTRACT_VERSION,
+    schema_version: db!.schemaVersion(),
+    data_dir: dataDir,
+    db_path: dbPath,
+    demo_mode: core!.ctx.provider.source === 'fixture-simulado',
+    electron: process.versions.electron ?? '',
+    platform: `${process.platform}-${process.arch}`,
+  };
+}
+
+const ALLOWED_HOSTS = ['polymarket.com', 'docs.polymarket.com'];
+
+/** Instaladores que el usuario eligió o que POLY encontró en esta sesión: sólo esos se pueden inspeccionar o lanzar. */
+const knownInstallers = new Set<string>();
+const keyOf = (p: string) => path.resolve(p).toLowerCase();
+
+function installerRoots(): string[] {
+  const roots: string[] = [];
+  for (const k of ['downloads', 'desktop', 'documents'] as const) {
+    try { roots.push(app.getPath(k)); } catch { /* sin esa carpeta */ }
+  }
+  return roots;
+}
+
+async function handle(method: Method, a: any): Promise<unknown> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const c = core!;
+  switch (method) {
+    case 'app.info':
+      return appInfo();
+    case 'app.openExternal': {
+      const u = new URL(a.url);
+      if (u.protocol !== 'https:' || !ALLOWED_HOSTS.some((h) => u.hostname === h || u.hostname.endsWith(`.${h}`))) throw new Error('Sólo se abren enlaces https de polymarket.com');
+      await shell.openExternal(u.toString());
+      return true;
+    }
+    case 'app.openDataDir':
+      await shell.openPath(dataDir);
+      return true;
+    case 'settings.set': {
+      c.data.setSetting(a.key, a.value);
+      if (a.key === 'demo_mode') {
+        c.setProvider(makeProvider(isDemo()));
+        log('info', `Fuente cambiada a ${c.ctx.provider.source}`);
+      }
+      return appInfo();
+    }
+    case 'updates.pickInstaller': {
+      const r = await dialog.showOpenDialog(win!, {
+        title: 'Elige el instalador de POLY',
+        defaultPath: app.getPath('downloads'),
+        properties: ['openFile'],
+        filters: [{ name: 'Instalador de POLY', extensions: ['exe'] }],
+      });
+      if (r.canceled || !r.filePaths[0]) return null;
+      knownInstallers.add(keyOf(r.filePaths[0]));
+      return inspectInstaller(r.filePaths[0], APP_VERSION);
+    }
+    case 'updates.scanInstallers': {
+      const list = scanInstallers(installerRoots(), APP_VERSION);
+      for (const c2 of list) knownInstallers.add(keyOf(c2.path));
+      return { roots: installerRoots(), installers: list };
+    }
+    case 'updates.inspect': {
+      if (!knownInstallers.has(keyOf(a.path))) throw Object.assign(new Error('Ese archivo no fue elegido ni encontrado en esta sesión.'), { kind: 'validation' });
+      return inspectInstaller(a.path, APP_VERSION);
+    }
+    case 'updates.install': {
+      if (!knownInstallers.has(keyOf(a.path))) throw Object.assign(new Error('Ese archivo no fue elegido ni encontrado en esta sesión.'), { kind: 'validation' });
+      const info = await inspectInstaller(a.path, APP_VERSION);
+      if (info.sha256 !== a.sha256) throw new Error('El archivo cambió desde que se comprobó. Vuelve a elegirlo.');
+      if (!info.can_install) throw new Error(`No se puede instalar: ${info.problems.join(' ') || 'versión no válida.'}`);
+      if (process.platform !== 'win32') throw new Error('El instalador de POLY sólo se puede ejecutar en Windows.');
+      const ok = await dialog.showMessageBox(win!, {
+        type: 'question', buttons: ['Cancelar', `Instalar POLY ${info.version}`], defaultId: 1, cancelId: 0,
+        message: info.comparison === 'igual' ? `¿Reinstalar POLY ${info.version}?` : `¿Actualizar POLY ${APP_VERSION} → ${info.version}?`,
+        detail: `Archivo: ${info.path}\nSHA-256: ${info.sha256}\n\nAntes se guarda una copia de tus datos. POLY se cerrará y se abrirá el instalador; sigue sus pasos. Tus datos (cuenta ficticia, predicciones, diario, ajustes) se conservan. El instalador no está firmado: Windows puede avisar («Más información» → «Ejecutar de todas formas»).`,
+      });
+      if (ok.response !== 1) return null;
+      const backup = db!.backupTo(backupDir, `antes-de-actualizar-${APP_VERSION}-a-${info.version}`);
+      log('info', `Actualización manual: ${APP_VERSION} → ${info.version} desde ${info.path} (sha256 ${info.sha256}); copia ${backup}`);
+      const child = spawn(info.path, [], { detached: true, stdio: 'ignore' });
+      child.unref();
+      setTimeout(() => app.quit(), 800);
+      return { backup, launched: true, version: info.version };
+    }
+    case 'data.backup':
+      return db!.backupTo(backupDir, 'manual');
+    case 'data.export': {
+      const ext = a.kind === 'json' ? 'json' : 'csv';
+      const def = `poly-${a.kind}-${new Date().toISOString().slice(0, 10)}.${ext}`;
+      const r = await dialog.showSaveDialog(win!, { defaultPath: path.join(app.getPath('documents'), def), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
+      if (r.canceled || !r.filePath) return null;
+      const content = a.kind === 'json' ? JSON.stringify(c.data.exportAll(), null, 2) : c.data.csv(a.kind === 'csv-analyses' ? 'analyses' : 'trades');
+      fs.writeFileSync(r.filePath, a.kind === 'json' ? content : '﻿' + content, 'utf8');
+      return r.filePath;
+    }
+    case 'data.import': {
+      const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'Exportación POLY', extensions: ['json'] }] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      const stat = fs.statSync(r.filePaths[0]);
+      if (stat.size > 200 * 1024 * 1024) throw new Error('Archivo demasiado grande (>200 MB).');
+      const bundle = c.data.validateBundle(JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')));
+      const ok = await dialog.showMessageBox(win!, {
+        type: 'warning', buttons: ['Cancelar', 'Reemplazar mis datos'], defaultId: 0, cancelId: 0,
+        message: 'Importar reemplazará tus datos actuales',
+        detail: `Archivo exportado el ${bundle.exported_at_utc} (POLY ${bundle.app_version}, esquema v${bundle.schema_version}). Antes se creará una copia de seguridad automática.`,
+      });
+      if (ok.response !== 1) return null;
+      const backup = db!.backupTo(backupDir, 'antes-de-importar');
+      const counts = c.data.importAll(bundle);
+      db!.saveNow();
+      return { backup, counts };
+    }
+    default:
+      return c.dispatch(method, a);
+  }
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1400,
+    height: 880,
+    minWidth: 1080,
+    minHeight: 680,
+    backgroundColor: '#0B1018',
+    title: `POLY ${APP_VERSION}`,
+    icon: path.join(__dirname, 'renderer', 'assets', 'mark.png'),
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      spellcheck: false,
+      devTools: !app.isPackaged,
+    },
+  });
+  win.once('ready-to-show', () => win?.show());
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  win.on('closed', () => (win = null));
+}
+
+app.on('window-all-closed', () => {
+  try {
+    db?.close();
+  } catch (e) {
+    log('error', `Cierre de BD: ${(e as Error).message}`);
+  }
+  app.quit();
+});
+
+process.on('uncaughtException', (e) => log('error', `uncaught: ${e.stack ?? e.message}`));

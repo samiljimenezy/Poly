@@ -1,0 +1,20 @@
+{
+  "_fixture": "SIMULADO — forma observada de GET gamma-api /events/slug/btc-updown-15m-<inicio>; valores ficticios",
+  "id": "77001",
+  "slug": "btc-updown-15m-1797163200",
+  "title": "Bitcoin Up or Down - (ficticio)",
+  "endDate": "2026-12-13T12:15:00Z",
+  "closed": true,
+  "eventMetadata": { "priceToBeat": 91234.56, "finalPrice": 91200.01 },
+  "markets": [{
+    "id": "880011",
+    "question": "Bitcoin Up or Down - (ficticio)",
+    "outcomes": "[\"Down\", \"Up\"]",
+    "outcomePrices": "[\"1\", \"0\"]",
+    "clobTokenIds": "[\"TOK_DOWN\", \"TOK_UP\"]",
+    "closed": true,
+    "resolutionSource": "https://data.chain.link/streams/btc-usd",
+    "cryptoMarketConfig": { "twapEnabled": true, "twapLookbackSeconds": 60 },
+    "closedTime": "2026-12-13T12:15:20Z"
+  }]
+}

@@ -1,0 +1,78 @@
+{
+  "name": "poly",
+  "productName": "POLY",
+  "version": "0.6.0",
+  "description": "POLY — analizador personal de mercados de Polymarket (solo lectura, sin órdenes reales).",
+  "author": "POLY",
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "app/main.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "start": "npm run build && electron .",
+    "start:demo": "npm run build && electron . --demo",
+    "icons": "python3 scripts/make_icons.py",
+    "dist:win": "npm run typecheck && npm test && npm run build && electron-builder --win nsis --x64 --publish never",
+    "hash": "node scripts/hash-dist.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/inter": "5.3.2",
+    "@types/node": "22.20.8",
+    "@types/sql.js": "1.16.1",
+    "decimal.js": "10.6.0",
+    "electron": "45.7.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.0",
+    "preact": "10.29.8",
+    "resedit": "3.1.1",
+    "sql.js": "1.17.0",
+    "typescript": "5.9.3",
+    "vitest": "4.1.12",
+    "zod": "4.6.7"
+  },
+  "build": {
+    "appId": "com.poly.analyzer",
+    "productName": "POLY",
+    "executableName": "POLY",
+    "copyright": "POLY — uso personal",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "app/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "afterPack": "scripts/afterPack.cjs",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "POLY",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "POLY-Setup-${version}.${ext}",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "uninstallDisplayName": "POLY ${version}"
+    },
+    "publish": null
+  }
+}

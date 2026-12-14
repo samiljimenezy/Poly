@@ -1,0 +1,138 @@
+# Estado de POLY
+
+**Última actualización:** 2026-12-13 (hora de Bolivia) · **Versión actual:** 0.6.0 (esquema SQLite v4, contrato 1.5.0, modelo `poly-updown-model-1.0.0`, motor `poly-backtest-1.3.0`)
+
+## Novedades 0.6.0 — actualización manual desde archivo
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Ajustes → «Actualizar desde un archivo»: «Buscar instalador en mis archivos…» (diálogo de Windows) y «Buscar en Descargas, Escritorio y Documentos» | ✅ | E2E: encuentra los Setup 0.1.0…0.5.0 en subcarpetas |
+| Comprobaciones: recursos de versión del .exe (producto POLY, versión), versión nueva/igual/anterior, tamaño, SHA-256 y `SHA256SUMS.txt` | ✅ | `tests/installer.test.ts` (6 casos) + Setup reales 0.1.0 y 0.5.0 leídos correctamente |
+| Volver a una versión anterior bloqueado; misma versión ⇒ «Reinstalar» | ✅ | E2E con el Setup real 0.5.0 (bloqueado) y 0.6.0 (reinstalar) |
+| Instalar: re-hash, confirmación, copia `antes-de-actualizar-…`, lanza el Setup y cierra POLY | ✅ código · ⏳ falta probar en Windows | en Linux responde «sólo en Windows» (E2E) |
+
+## Novedades 0.5.0 — piloto automático (dinero ficticio)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Barra «Piloto automático» arriba en Up/Down: botón ON/OFF, modo, importe, pares y cuenta atrás a la próxima decisión | ✅ | E2E (apagar/encender, cambio de modo) |
+| Modo «Sólo con ventaja» (recomendado) y modo «Seguir la predicción» con probabilidad mínima y precio máximo de compra | ✅ | `tests/paper.test.ts`: 2 h BTC 5m ⇒ ≥ 23 decisiones, > 80 % operadas, precio máximo respetado, contabilidad cuadrada |
+| Registro del piloto: cada decisión con motivo (operó / no operó), resultado y P&L | ✅ | E2E + prueba en vivo: 5 pares, 5 operaciones abiertas solas en 16 s |
+| Cuenta: «Aportaste X → ahora tienes Y» y ganancia en USDC y % sobre lo aportado | ✅ | E2E |
+| Dinero real | ❌ fuera de alcance | megaprompt: sin órdenes reales, billetera ni claves privadas |
+
+## Novedades 0.4.0 — dinero ficticio y diseño neón
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Cuenta de dinero ficticio por fuente: saldo 1000 inicial, añadir/retirar/reiniciar, movimientos inmutables | ✅ | `tests/paper.test.ts` |
+| Comprar Up/Down al libro real (asks + comisión), vender a bids, liquidación automática (1 USDC por participación ganadora) | ✅ | coste exacto, P&L ganada/perdida, venta a mano (comisión 1,715) |
+| «Seguir a POLY» y operación automática de POLY con importe fijo o % del saldo; saldo nunca negativo; contabilidad cuadrada | ✅ | 2 h simuladas: saldo = inicial + Σ P&L − coste abierto |
+| Tarjeta «Cuenta ficticia» (saldo, ganancia total y %, patrimonio, acierto, POLY vs manual, curva) en Up/Down y Resumen; posiciones abiertas con valor y P&L en vivo | ✅ | E2E (1000,00 → 989,83 tras comprar Up) |
+| Backtest con capital (fijo o % del capital, sin usar ganancias aún no cobradas): capital final, ROI, peor caída, curva | ✅ | casos a mano: 20 → 30 (fijo con salto por falta de saldo); 100 → 121 (10 %) |
+| Diseño neón + animaciones CSS con interruptor en Ajustes y respeto de «reducir movimiento» | ✅ | E2E + capturas |
+
+
+## Novedades 0.3.0 — POLY predice y se califica solo
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Modelo de predicción Up/Down (P(Up) por movimiento vs price to beat, volatilidad EWMA 1 h, tiempo restante con ajuste TWAP 60 s) | ✅ | `tests/updownModel.test.ts` (caso a mano z = 1 ⇒ 84,13 %) |
+| Recomendación COMPRAR UP / COMPRAR DOWN / NO OPERAR según VE tras comisión ≥ ventaja mínima | ✅ | caso a mano VE = 0,62 − 0,55 − 0,017325 |
+| Tarjeta «Predicción de POLY» en la pantalla Up/Down con explicación y cálculo | ✅ | E2E |
+| Forward test automático (una predicción inmutable por ventana antes del cierre; calificación automática; marcador con Brier modelo vs mercado, acierto, P&L simulado) | ✅ | `tests/forward.test.ts` (sin duplicados, nunca tras el cierre, precio usado ≤ instante de decisión, ganador y P&L correctos) |
+| Backtest de la señal `model` con evaluación de calidad sobre todas las ventanas | ✅ | prueba anti-futuro: un salto del subyacente posterior a la decisión no altera P(Up) |
+| Migración v3 (`updown_predictions`) | ✅ | base real de 0.1.0 → v3 con copia previa |
+
+**Lectura honesta del modo demo:** el simulador es un mercado eficiente; ahí el modelo queda empatado con el mercado (diferencia de Brier < 0,05 en 4 h simuladas) y casi siempre recomienda NO OPERAR. Si tiene ventaja real sólo lo dirá el marcador con datos reales y N grande (≥ 100 ventanas por par como mínimo).
+
+
+## Novedades 0.2.0 — Up/Down como núcleo
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Pantalla **Up/Down** (inicio): BTC/ETH/SOL/XRP × 5/15 min, cuenta atrás, price to beat, referencia del subyacente, movimiento en pb, libro Up/Down, gráficos, siguiente ventana, historial resuelto, actualización cada 5 s | ✅ | `tests/updown.test.ts`, E2E |
+| Conector Up/Down: slug determinista, `eventMetadata.priceToBeat/finalPrice` defensivo, Up/Down por etiqueta, histórico por rango, velas Binance como referencia | ✅ | `tests/updown.test.ts` |
+| Backtest Up/Down: dataset por ventanas, reglas en segundos, señal «movimiento del subyacente» (seguir/contraria), price to beat disponible a inicio+10 s, política oficial/aproximado, referencia «Siempre Up» | ✅ | prueba anti-futuro: una vela posterior a la decisión con +50 pb **no** dispara la señal |
+| Diario: «Buscar resoluciones» (propone gana/pierde desde la fuente; aplica tras confirmar) | ✅ | E2E |
+| Simulador Up/Down eficiente (paseo aleatorio + precio justo): ninguna estrategia gana por artefacto | ✅ | barrido de estrategias simuladas: ROI entre −36 % y +8 % según configuración, en general negativo tras comisión |
+
+
+## Terminado (V1)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Conectores (Gamma, CLOB, data-api) con timeout, reintentos acotados, 429/Retry-After, intervalo por host, caché persistente con expiración visible, caché vencida marcada sin conexión | ✅ | `tests/http.test.ts`, `tests/core.test.ts` (sin internet) |
+| Normalización evento → mercado → resultado/token (v1 `clobTokenIds`, v2 `positionIds`), sin mezclar YES/NO, banderas de calidad, campos ausentes nunca 0 | ✅ | `tests/normalize.test.ts` |
+| Explorador: texto, categoría, estado, rango de cierre, orden, cursor, filtros persistentes | ✅ | E2E «búsqueda devuelve resultados» |
+| Ficha: reglas originales, aclaraciones, cotización por token (bid/ask/medio/spread/profundidad), volumen/liquidez, comisión, histórico por token, IDs, watchlist, notas privadas, registro de resolución | ✅ | E2E + capturas |
+| Lector de reglas: instantáneas fechadas con SHA-256, detección y diff de cambios, alerta en análisis previos, interpretación estructurada, sugerencia automática etiquetada «no verificada», confirmación con revisión humana y pasajes literales | ✅ | `tests/rules.test.ts`, `tests/core.test.ts` |
+| Motor decimal: libro/mejor ask/indicativo/manual, comisiones verificadas/supuestas/desconocidas, profundidad insuficiente, precios extremos, EV, ROI, equilibrio, escenarios de tamaño/salida/probabilidad, fórmulas visibles | ✅ | `tests/analytics.test.ts` (0.40/100 → 250/+150/−100 y más) |
+| Diario y paper trading: propuesta → simulada → cerrada/resuelta, métricas con N y período, calibración (Brier tuyo vs mercado), distribución, CSV/JSON, copia de seguridad e importación con versión de esquema | ✅ | `tests/core.test.ts`, E2E |
+| Backtesting: estrategia declarativa con hash, vista punto-en-el-tiempo (anti-futuro), exclusiones con motivo, desarrollo/evaluación, referencias (favorito, aleatorio con semilla, no operar), sensibilidad comisión×deslizamiento, drawdown, Brier, reproducción con hash idéntico, marcado APROXIMADO | ✅ | `tests/backtest.test.ts` (dato posterior con ganancia falsa excluido), E2E «backtest reproducible» |
+| SQLite (sql.js) en `%APPDATA%\POLY`, migraciones con copia previa, rollback y rechazo de esquema más nuevo | ✅ | `tests/storage.test.ts` (incluye base real de 0.1.0 → v2) |
+| Ajustes: versión, fecha de compilación, versiones internas, actualizaciones («sin canal remoto», no consulta internet), modo demostración, caché, almacenamiento, exportar/importar | ✅ | E2E |
+| Seguridad Electron: contextIsolation, sandbox, sin nodeIntegration, CSP, IPC en lista blanca validado con zod, navegación bloqueada, sin actualizador de componentes de Chromium (0.1.1) | ✅ | revisión de código |
+| Instaladores NSIS 0.1.0 y 0.1.1 con icono y versión en `POLY.exe` y en el Setup | ✅ | ver «Entregas» |
+
+## Pruebas realizadas (2026-12-13)
+
+- `npm run typecheck` → sin errores.
+- `npm test` → **91/91** pruebas en verde (12 archivos: analytics, normalize, http, storage, rules, backtest, core, updown, updownModel, forward, paper, installer).
+- `tests/e2e/smoke.mjs` sobre la app Electron real (Linux + Xvfb), versión 0.6.0, con `POLY_E2E_OFFLINE=1` → **33/33 OK**: actualizar desde archivo (versión anterior bloqueada con SHA256SUMS comprobado, reinstalar la misma, búsqueda automática), piloto automático (encendido por defecto con cuenta atrás, apagar/encender, modo seguir la predicción, registro visible), cuenta «aporte → ahora → ganancia %», cuenta ficticia (saldo, comprar Up, vender, añadir fondos), backtest con capital, efectos neón, predicción de POLY (SUBE/BAJA + recomendación), backtest del modelo, Up/Down (ventana actual con price to beat y libro, historial, analizar y guardar), Diario «Buscar resoluciones», backtest Up/Down, franja de simulado, búsqueda, ficha con ask ejecutable, reglas, sugerencia no verificada, guardar análisis, operación simulada resuelta, backtest reproducible desde la UI, actualizaciones «sin canal remoto», estado «sin conexión» identificable, SQLite en userData, sin errores de consola.
+- `tests/e2e/upgrade.mjs`: las apps 0.1.1 a 0.6.0 (esquema v4) abrieron la carpeta de datos creada por la app 0.1.0 → esquema v1→v2, copia `backups/poly-antes-de-migrar-v1-a-v2-….sqlite`, watchlist/análisis/operaciones conservados, Ajustes muestra «POLY 0.1.1 · esquema v2».
+- Recursos PE comprobados: `POLY.exe` y `POLY-Setup-*.exe` → ProductName POLY, FileVersion/ProductVersion = versión del paquete, 7 tamaños de icono.
+
+### Pendiente de verificar en Windows (no se puede desde el entorno de compilación)
+
+- [ ] Instalar `POLY-Setup-0.1.0.exe`, abrir desde el acceso directo, crear registros.
+- [ ] Instalar `POLY-Setup-0.1.1.exe` encima: datos conservados, Ajustes muestra 0.1.1 / esquema v2.
+- [ ] `Get-FileHash "$env:LOCALAPPDATA\Programs\POLY\POLY.exe"` coincide con el hash de abajo.
+- [ ] Up/Down con datos reales: que aparezca la ventana actual de BTC 15 min, el price to beat y la referencia de Binance; construir un dataset de 1–2 días y ejecutar la plantilla.
+- [ ] Desde 0.6.0: Ajustes → «Buscar instalador en mis archivos…» con un Setup más nuevo ⇒ copia `antes-de-actualizar-…`, se abre el instalador, POLY se cierra y al volver a abrir muestra la versión nueva con los datos intactos.
+- [ ] Primera ejecución contra la **API real** de Polymarket (el entorno de compilación no tenía acceso a ella; las rutas y campos están verificados en la documentación oficial y probados con fixtures de esa forma).
+
+## Entregas
+
+Código fuente en GitHub: `https://github.com/samiljimenezy/Poly` (rama `main`; sin instaladores, ver D24).
+
+Carpeta: `releases/<versión>/` dentro del proyecto. Instalación por usuario; ruta del ejecutable instalado: **`%LOCALAPPDATA%\Programs\POLY\POLY.exe`** (si eliges otra carpeta en el asistente, `POLY.exe` queda en esa carpeta). Datos: `%APPDATA%\POLY\`.
+
+| Versión | Archivo | SHA-256 | Tamaño |
+|---|---|---|---|
+| 0.1.0 | `releases/0.1.0/POLY-Setup-0.1.0.exe` | `9c32f70cb6de4b6fea4e4943806f2869ff7f88fdfc41455b6a453962a7b4e4e7` | 121,6 MB |
+| 0.1.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `f1ba57aa793c63c6d8476cb4962bffba19629cdc3cfbeff34b5d26bc8bdde12c` | 250,9 MB |
+| 0.1.1 | `releases/0.1.1/POLY-Setup-0.1.1.exe` | `1598f94f91da22071cd8e28361dc851d729eb62a61f7a9dbedacac8535f20727` | 121,6 MB |
+| 0.1.1 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `ca9f651349e5947899b86b0061e0db161fac3bc078d4fdeaf9f7e40ac6a24d85` | 250,9 MB |
+| 0.2.0 | `releases/0.2.0/POLY-Setup-0.2.0.exe` | `a7e384e676a8e3239821a13ca0e759d10ea1c48e9cd1ce8dc2e672ecaccd70d9` | 121,6 MB |
+| 0.2.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `0ed15cae5e3b6c1873c3f592dcdfbd9c877b69a76fecd84e30d98379439637d6` | 250,9 MB |
+| 0.3.0 | `releases/0.3.0/POLY-Setup-0.3.0.exe` | `4ea6c714cdde74cdc0d968e95f6fcfdb1278dc177be424a161cfd365ae8644bd` | 121,6 MB |
+| 0.3.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `063e2c6db5f70a24c3735bc903d3624a0f7f5e58c19278aab1ec0a3871a150f6` | 250,9 MB |
+| 0.4.0 | `releases/0.4.0/POLY-Setup-0.4.0.exe` | `7eb74c9453628fcdb1ec659ebe262a6eafaaecf7cc90936f4d14916f99bbdf19` | 121,6 MB |
+| 0.4.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `df5aa2bc0b47d3c74326ec4fc9d38b9a128f01b0a73cd0c54aeee0f49c5f0fb7` | 250,9 MB |
+| 0.5.0 | `releases/0.5.0/POLY-Setup-0.5.0.exe` | `4a4309263daba5dcde8b70ce65270683639ccd6b8af021ecd99bd6927709c5ed` | 121,6 MB |
+| 0.5.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `77c9aac3990f61093276c9ed8166c1ad7f42f5722b56e185752f210dda259d98` | 250,9 MB |
+| **0.6.0** | `releases/0.6.0/POLY-Setup-0.6.0.exe` | `9ec809b08e78cb6133ee273243096eb2547368e480fd0e2ece3f49a908d08ddd` | 121,6 MB |
+| **0.6.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `29db21d3d8818107456c6f4e97ec7e5c3b655b9ba6a475b3ad05a14a05ba9923` | 250,9 MB |
+
+- No se entrega paquete portable: `POLY.exe` necesita las DLL y `resources\app.asar` de su carpeta de instalación; no es un archivo único.
+- Los Setup no incluyen datos personales, bases de datos ni secretos (contenido: `app.asar` con `app/` compilado y `package.json`).
+- Sin firma de código: SmartScreen puede avisar la primera vez.
+- 0.1.0 no incluye el modificador `disable-component-update` (añadido en 0.1.1).
+
+## Cómo ejecutar
+
+- Usuario: instalar el Setup y abrir **POLY** desde el escritorio o el menú Inicio.
+- Desarrollo: `npm ci --legacy-peer-deps && npm start` (o `npm run start:demo`).
+- Pruebas: `npm test`; E2E: `npm run build && node tests/e2e/smoke.mjs ./capturas`.
+- Instalador: `npm run dist:win` (Windows) o `scripts/dist-linux.sh` (Linux).
+
+## Pendiente / siguiente
+
+1. Verificación en Windows y con la API real (lista de arriba). Para Up/Down: si la ventana actual no aparece, revisar en `poly.log` la respuesta de `/events/slug/…`; si falta `eventMetadata.priceToBeat`, la app lo indica y el backtest permite usar la apertura de Binance como aproximación.
+2. Dejar POLY abierto con API real para que el marcador acumule ventanas; revisar tras ≥ 100 ventanas por par si el Brier del modelo es menor que el del mercado. Si no lo es, el modelo no aporta ventaja y hay que mejorarlo (p. ej. señales de flujo del libro) antes de confiar en él. Si algún campo real difiere, seguir `docs/API_SOURCES.md` → «Qué hacer si la API cambia».
+3. Tareas independientes en `docs/TAREAS_FUTURAS.md` (canal de actualizaciones cuando haya lugar de releases, firma de código, mercados multi-resultado, etc.).
+
+## Archivos principales
+
+`package.json`, `package-lock.json`, `tsconfig.json`, `vitest.config.mts`, `scripts/` (build, afterPack, dist-linux, hash, iconos), `build/` (icono), `src/` (shared, connectors, analytics, rules, domain, backtest, storage, services, updates, main, preload, renderer), `tests/` (unitarias, integración, e2e, fixtures), `docs/`, `README.md`, `AGENTS.md`.

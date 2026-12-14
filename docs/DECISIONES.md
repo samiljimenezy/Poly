@@ -1,0 +1,124 @@
+# Decisiones técnicas
+
+Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué → consecuencias.
+
+## D1 · Electron + TypeScript, renderer con Preact
+- **Por qué**: Electron es decisión tomada. Preact (≈10 KB) en lugar de React para un renderer ligero en un PC modesto; JSX igual que React.
+- **Consecuencias**: un solo lenguaje (TS) en main, preload, renderer, servicios y pruebas.
+
+## D2 · Sin Python
+- **Por qué**: la carpeta estaba vacía; no había lógica Python que aprovechar. Un proceso auxiliar Python añadiría empaquetado y mantenimiento sin beneficio.
+
+## D3 · SQLite con `sql.js` (WebAssembly) en vez de `better-sqlite3`
+- **Por qué**: sin módulos nativos ⇒ el instalador de Windows se compila desde cualquier sistema sin toolchain de C++ ni recompilar para la ABI de Electron. Volumen de datos personales pequeño.
+- **Consecuencias**: la base vive en memoria y se guarda en disco con escritura atómica (`.tmp` + rename) tras cada cambio (debounce 250 ms) y al cerrar. Instancia única de la app (`requestSingleInstanceLock`) para evitar dos escritores.
+- **Revisar si**: la base supera ~200 MB o se necesitan escrituras concurrentes.
+
+## D4 · Esquema y migraciones
+- Tabla `schema_migrations(version, name, applied_at_utc, app_version)`. Migraciones en `src/storage/migrations.ts`, **nunca** se edita una publicada.
+- Antes de aplicar migraciones pendientes sobre una base existente: copia en `%APPDATA%\POLY\backups\poly-antes-de-migrar-vX-a-vY-<fecha>.sqlite`.
+- Cada migración en transacción; si falla → ROLLBACK, el archivo en disco no se toca y la app muestra el error y no arranca (no hay esquema a medias).
+- Si la base es de un esquema **más nuevo** que el soportado (downgrade), la app se niega a abrirla sin modificarla.
+
+### Cambios de esquema
+| Versión | App | Cambio |
+|---|---|---|
+| 1 | 0.1.0 | Esquema inicial: settings, http_cache, watchlist, notes, market_snapshots, rules_snapshots, rules_interpretations, analyses, paper_trades, resolutions, datasets, backtest_runs, app_meta. |
+| 4 | 0.4.0 | Cuenta ficticia: `paper_accounts` (saldo, inicial, depósitos netos, época de reinicio, por fuente), `paper_ledger` (movimientos inmutables) y `paper_positions` (posiciones Up/Down manuales o de POLY). |
+| 3 | 0.3.0 | `updown_predictions`: predicciones automáticas inmutables (una por ventana y fuente, `UNIQUE(slug, source)`), con entradas, recomendación, entrada simulada, resolución y P&L. |
+| 2 | 0.1.1 | `watchlist.pinned` (0/1, por defecto 0) + índice. Permite fijar mercados arriba en Resumen. Probado con la base real creada por 0.1.0 (`tests/fixtures/db-app-0.1.0.sqlite`). |
+
+## D5 · Seguridad de Electron
+- `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, CSP estricta (`connect-src 'none'`: el renderer no accede a la red), menú desactivado, DevTools sólo en desarrollo.
+- Un único canal IPC `poly:invoke` con lista blanca de métodos; **toda** entrada se valida con `zod` en el proceso principal (`src/main/ipc-schemas.ts`).
+- Navegación y ventanas nuevas bloqueadas; permisos del navegador denegados; enlaces externos sólo `https://polymarket.com`.
+
+## D6 · Los cálculos usan las cotizaciones guardadas en el proceso principal
+- El renderer envía sólo el ID de mercado/token y los parámetros del usuario. El proceso principal calcula con la última ficha obtenida por él mismo (`MarketService.lastViews`) y es la misma que se guarda como snapshot. Así la UI no puede «inventar» cotizaciones.
+
+## D7 · Precio ejecutable vs indicativo
+- Base por defecto: **recorrido del libro de asks** (precio medio ejecutable con la profundidad visible). Alternativas declaradas: mejor ask (+deslizamiento), indicativo (marcado NO ejecutable), manual. Nunca se usa el último precio negociado como precio de ejecución.
+
+## D8 · Comisiones
+- Sólo se consideran **verificadas** si la ficha del mercado trae `feesEnabled=false` (0) o `feesEnabled=true` con `feeSchedule.rate` y exponente 1/nulo (fórmula documentada). En otro caso: estado `desconocida`, aviso explícito y campo editable. Nunca cero silencioso.
+
+## D9 · Backtest
+- Disponibilidad de cada punto = inicio del bucket + duración (la doc indica que el timestamp es el inicio). La señal sólo ve una `PointInTimeSeries`; pedir un instante posterior lanza `LookaheadError` y el mercado se excluye.
+- Sin libro histórico ⇒ toda corrida se marca APROXIMADA; entrada = último precio disponible + deslizamiento declarado.
+- Texto de reglas histórico no disponible en la API: se captura al construir el dataset y se declara como limitación (la señal no usa reglas en V1).
+- Referencias: Favorito, Aleatorio con semilla (PRNG mulberry32), No operar. Sensibilidad 3×3 comisión × deslizamiento.
+- Reproducibilidad: `result_hash` SHA-256 sobre JSON canónico; botón «Reproducir corrida».
+
+## D10 · Lector de reglas sin IA en V1
+- No hay servicios de pago ni modelos grandes. La «sugerencia automática» es una heurística de palabras clave que **sólo** propone frases literales del texto y siempre se etiqueta como «interpretación no verificada». Confirmar exige revisión humana y que cada pasaje exista literalmente en el original.
+- Interfaz preparada (`origin: 'auto'`) para conectar un resumidor más adelante con las mismas garantías.
+
+## D11 · Actualizaciones
+- V1: actualización **manual** con `POLY-Setup-<versión>.exe` (NSIS, misma `appId` `com.poly.analyzer`, instalación por usuario en `%LOCALAPPDATA%\Programs\POLY`). Los datos están en `%APPDATA%\POLY`, fuera de la instalación, y `deleteAppDataOnUninstall: false`.
+- `UpdateChannel` en `src/updates/updates.ts`; la implementación actual `NoRemoteChannel` responde «sin canal remoto configurado» **sin consultar internet**.
+- Futuro: cuando haya un lugar de releases, implementar `UpdateChannel` con `electron-updater` (proveedor `generic` o `github`), que verifica `latest.yml` + sha512 antes de instalar.
+
+## D12 · Compilación del instalador desde Linux sin wine
+- `win.signAndEditExecutable: false` + hook `scripts/afterPack.cjs` que escribe icono y versión en `POLY.exe` con `resedit` (JS puro).
+- El desinstalador NSIS se extrae con `UninstallerReader` de electron-builder mediante el shim `scripts/linux-build/wine` (el mismo mecanismo que electron-builder usa en macOS). En Windows no hace falta nada de esto: `npm run dist:win`.
+- Sin firma de código: Windows SmartScreen puede avisar «editor desconocido» la primera vez.
+
+## D13 · Modo demostración
+- Proveedor `FixtureProvider` con eventos ficticios deterministas. Se activa en Ajustes o con `--demo`. Siempre muestra una franja «DATOS SIMULADOS» y etiquetas en cada dato; la caché separa datos simulados y reales.
+
+## D14 · Up/Down es el núcleo de la herramienta (0.2.0)
+- Pantalla de inicio **Up/Down**: ventana actual por activo (BTC/ETH/SOL/XRP) y duración (5/15 min) con cuenta atrás, price to beat, referencia del subyacente, movimiento en pb, libro Up/Down, gráfico del token, siguiente ventana e historial resuelto. Actualización cada 5 s con caché corta.
+- Descubrimiento por slug determinista (sin listados ni scraping). Up/Down emparejados por etiqueta.
+- 1h/4h/diarios no tienen slug determinista conocido: fuera de V1 (se pueden abrir desde Mercados).
+
+## D15 · Backtest Up/Down
+- Reglas de decisión en segundos (`seconds_before_close`, `seconds_after_start`).
+- Señal `underlying_move`: compara el subyacente con el price to beat. El price to beat se considera disponible en inicio + 10 s (conservador; la doc no fija el retardo). Velas de 1 min disponibles al cierre de la vela.
+- Subyacente = Binance como **proxy** (diferencia de base con Chainlink declarada en cada reporte). Histórico de tokens a 1 min sólo en los últimos 7 días (retención documentada); más antiguo a 5 min.
+
+## D16 · Simulador Up/Down eficiente
+- El modo demostración genera el subyacente como paseo aleatorio gaussiano por minuto y precia el token Up con la probabilidad justa según la volatilidad real del simulador. Así ninguna estrategia «gana» por un artefacto del simulador (una primera versión con subyacente suave sí lo permitía: corregido antes de entregar).
+
+## D17 · Resoluciones rápidas en el Diario
+- «Buscar resoluciones» consulta los mercados de las operaciones simuladas abiertas y **propone** gana/pierde según `outcomePrices` 1/0; se aplican sólo tras confirmar. Se registran como `api-confirmada`.
+
+## D18 · POLY predice (0.3.0)
+- Modelo `poly-updown-model-1.0.0` (`src/analytics/updownModel.ts`): paseo aleatorio sin deriva. P(Up) = Φ(ln(S/K) / (σ·√τ_ef)), σ = EWMA (λ 0,94) de rendimientos de 1 min de la última hora, τ_ef ajustado porque el cierre es un TWAP de 60 s. Topes 0,5 %–99,5 %.
+- Dirección (SUBE/BAJA) y recomendación son cosas distintas: la recomendación sólo es COMPRAR si VE = P − ask − comisión ≥ ventaja mínima (3 ¢ por defecto); si no, NO OPERAR. Evita presentar una predicción como «apuesta segura».
+- El mismo código se usa en la pantalla en vivo, en el forward test y en el backtest (señal `model`).
+- Por qué este modelo: es transparente, barato (sin modelos grandes), sólo usa datos que existen históricamente y sirve de referencia honesta. Si no supera al mercado en Brier, se sabrá en el marcador.
+
+## D19 · Forward test automático
+- Programador en el proceso principal cada 5 s mientras la app está abierta. Por par activado (por defecto BTC 15 m y 5 m) registra UNA predicción por ventana a `seconds_before_close` (60 s en 5 m, 120 s en 15 m) y nunca en los últimos 5 s; si se recomienda operar, simula la compra recorriendo el libro real con el importe configurado.
+- Tras cierre + 30 s consulta la resolución y califica. Sin resolución en 3 h ⇒ `sin_resolucion`.
+- El marcador separa por fuente (simulado ≠ real) y muestra N, período, acierto de dirección (modelo y mercado), Brier modelo vs mercado, calibración y P&L simulado con drawdown. Aviso de muestra pequeña hasta N=100.
+
+## D20 · Dinero ficticio (0.4.0)
+- Una cuenta por fuente (real ≠ simulado), saldo inicial 1000 USDC ficticios, editable: añadir, retirar y reiniciar (reinicio sólo sin posiciones abiertas; las estadísticas cuentan desde el último reinicio mediante `epoch`; el historial se conserva).
+- Compras al libro real del momento (recorriendo asks, comisión de la ventana o 0,07 de la doc de cripto), ventas recorriendo bids (venta parcial no soportada), liquidación automática: 1 USDC por participación ganadora; sin resolución en 3 h ⇒ devolución del coste (supuesto declarado).
+- «Seguir a POLY» compra el lado recomendado; con la opción de operar automáticamente, el forward test abre posiciones con importe fijo o % del saldo. Nunca se permite saldo negativo.
+- El marcador de predicciones mantiene su importe fijo para que la comparación modelo/mercado no dependa del saldo.
+- Backtest con capital: importe fijo o % del capital; antes de cada operación sólo se cobra lo ya resuelto (sin ganancias futuras); se reportan capital final, ROI, peor caída y operaciones saltadas por falta de saldo.
+
+## D21 · Estética neón
+- Petición del usuario: iluminación neón y animaciones. Implementado sólo con CSS (opacity/transform/filter), sin librerías: orbes de fondo, brillos, borde cónico giratorio en la predicción, pulsos, destellos al cambiar cifras.
+- Interruptor «Efectos neón y animaciones» en Ajustes (`visual_fx`) y respeto de `prefers-reduced-motion`, por el PC modesto.
+
+## D22 · Piloto automático (0.5.0)
+- Petición del usuario: que POLY haga las operaciones solo y se vean las ganancias según lo aportado. Se implementa **sólo con dinero ficticio**: el piloto decide y abre posiciones en la cuenta ficticia en cada ventana de los pares elegidos, sin que el usuario pulse nada, mientras POLY esté abierto.
+- **Dinero real queda fuera**: el megaprompt excluye órdenes reales, firmas, billetera y claves privadas. Operar con dinero real exigiría la clave privada de la billetera dentro de la app; no se hace.
+- Dos modos: «Sólo con ventaja» (recomendado; compra únicamente si VE tras comisión ≥ ventaja mínima, opera poco) y «Seguir la predicción» (compra casi cada ventana el lado con P ≥ 50 % + confianza mínima, si su precio ≤ precio máximo). El segundo opera mucho y la comisión pesa: sólo el marcador con N grande dirá si gana.
+- Cada decisión queda registrada con su motivo («operó Up…» / «no operó: …») y se muestra en «Registro del piloto automático»; cuenta atrás hasta la próxima decisión.
+- La cuenta muestra «Aportaste X → ahora tienes Y» y la ganancia en USDC y % sobre lo aportado (aporte = saldo inicial + depósitos − retiros desde el último reinicio; «ahora» = saldo + valor de posiciones abiertas).
+
+## D23 · Actualización manual desde archivo (0.6.0)
+- Petición del usuario: poder actualizar a mano buscando el instalador en sus archivos. Sigue sin canal remoto (no se inventa servidor ni URL): el archivo lo elige el usuario (diálogo de Windows) o POLY lo encuentra en Descargas, Escritorio o Documentos (3 niveles de carpeta, sólo nombres `POLY-Setup-<versión>.exe`).
+- Antes de permitir instalar: recursos de versión del PE (`ProductName` = POLY; versión del archivo = versión del nombre), versión más nueva o igual (volver atrás bloqueado: el esquema de la base ya es más nuevo), tamaño mínimo, SHA-256 y comparación con `SHA256SUMS.txt` si está al lado. Sin firma de código: se avisa de SmartScreen.
+- Sólo se pueden inspeccionar o lanzar rutas que el usuario eligió o que POLY encontró en la sesión (no rutas arbitrarias enviadas desde la interfaz). Al instalar se recalcula el hash (si el archivo cambió, se rechaza), se pide confirmación nativa, se guarda una copia de la base y se lanza el Setup; POLY se cierra para que el instalador pueda reemplazar archivos. Los datos (`%APPDATA%\POLY`) los conserva el instalador como siempre.
+- La función existe a partir de 0.6.0: para llegar a 0.6.0 hay que ejecutar ese Setup a mano una vez.
+
+## D24 · Repositorio en GitHub (2026-12-14)
+- El megaprompt decía no crear repositorio remoto «en esta etapa». El usuario pidió expresamente subir el código a su repositorio `https://github.com/samiljimenezy/Poly`; se sube a petición suya.
+- Se sube sólo el código fuente, pruebas, documentación, scripts e icono. No se suben `node_modules/`, `app/`, `dist/` ni `releases/` (los instaladores pesan ~121 MB, más que el límite de 100 MB por archivo de GitHub); siguen entregándose en la carpeta local con su SHA-256 en `docs/ESTADO.md`.
+- No hay secretos en el repositorio (POLY no guarda claves). No se crean Releases ni se publica nada más.
+

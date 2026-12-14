@@ -1,0 +1,10 @@
+{
+  "_fixture": "SIMULADO — forma de GET data-api /v2/prices-history",
+  "data": [
+    { "timestamp": 1797166800, "price": 0.37, "resolution_seconds": 3600 },
+    { "timestamp": 1797159600, "price": 0.35, "resolution_seconds": 3600 },
+    { "timestamp": 1797163200, "price": 0.36, "resolution_seconds": 3600 },
+    { "timestamp": 1797170400, "price": 7, "resolution_seconds": 3600 }
+  ],
+  "pagination": { "limit": 100, "has_more": false, "next_cursor": null }
+}

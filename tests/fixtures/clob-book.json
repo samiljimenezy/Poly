@@ -1,0 +1,7 @@
+{
+  "_fixture": "SIMULADO — forma de GET clob /book (bids ascendentes, asks descendentes según docs)",
+  "market": "0xcond6001", "asset_id": "TOKEN_YES_6001", "timestamp": "1797163200000", "hash": "abc",
+  "bids": [{ "price": "0.34", "size": "500" }, { "price": "0.35", "size": "300" }, { "price": "0.36", "size": "200" }],
+  "asks": [{ "price": "0.40", "size": "600" }, { "price": "0.39", "size": "300" }, { "price": "0.38", "size": "150" }],
+  "min_order_size": "5", "tick_size": "0.01", "neg_risk": false, "last_trade_price": "0.37"
+}

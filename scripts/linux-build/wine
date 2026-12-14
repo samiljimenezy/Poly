@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+// Shim de compilación para Linux SIN wine: electron-builder ejecuta el stub NSIS con `wine` sólo para
+// obtener el desinstalador. Este shim lo extrae con UninstallerReader (el mismo mecanismo JS que
+// electron-builder usa en macOS). Uso automático vía scripts/dist-linux.sh; no se distribuye.
+const path = require('node:path');
+const installer = process.argv[2];
+if (!installer || !installer.endsWith('.exe')) { console.error('wine-shim: argumento inesperado', process.argv.slice(2)); process.exit(1); }
+const out = path.join(path.dirname(installer), `${path.basename(installer, 'exe')}__uninstaller.exe`);
+const { UninstallerReader } = require(path.join(__dirname, '..', '..', 'node_modules', 'app-builder-lib', 'out', 'targets', 'nsis', 'nsisUtil.js'));
+UninstallerReader.exec(installer, out).then(() => process.exit(0), (e) => { console.error('wine-shim:', e); process.exit(1); });

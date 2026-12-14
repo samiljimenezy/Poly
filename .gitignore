@@ -1,0 +1,12 @@
+node_modules/
+app/
+dist/
+*.log
+.DS_Store
+capturas/
+# Instaladores y transferencias (pesan > 100 MB; se entregan aparte con su SHA-256)
+releases/
+_transfer/
+*.exe
+*.blockmap
+Claude outputs/
