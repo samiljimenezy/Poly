@@ -67,6 +67,16 @@ describe('piloto: modo último minuto', () => {
     expect(rows[0]!.p_up).toBeLessThan(0.9); // la predicción registrada no se reescribe
   });
 
+  it('sin vendedores, la probabilidad del mercado sale del libro y no del precio indicativo', async () => {
+    const s = await setup();
+    s.provider.price = () => 100.5;
+    s.provider.getBooks = async (ids: string[]) => ids.map((id) => ({ asset_id: id, bids: id.endsWith('1') ? [{ price: '0.99', size: '500' }] : [], asks: id.endsWith('1') ? [] : [{ price: '0.01', size: '500' }] }));
+    await s.at(60);
+    expect(s.core.forward.list()[0]!.market_p_up).toBe(0.99);
+    await s.at(30);
+    expect(s.note()).toMatch(/nadie vende Up/);
+  });
+
   it('no compra fuera del tramo ni si los datos llegan tarde', async () => {
     const s = await setup();
     s.provider.price = () => 100.5;

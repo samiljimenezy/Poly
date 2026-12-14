@@ -15,6 +15,7 @@ import { normalizeUpDownEvent, UPDOWN_INTERVALS, updownSlug, windowStartFor, typ
 import { UPDOWN_MODEL_VERSION } from '../analytics/updownModel';
 import { computePrediction, loadTwapReference } from './updown';
 import { PaperService } from './paper';
+import type { MeasureService } from './measure';
 import { nowIso, type ServiceContext } from './context';
 
 type Raw = Record<string, unknown>;
@@ -115,13 +116,15 @@ export interface PredictionRow {
   fee_rate: string;
 }
 
+type Evaluate = (slug: string, start: number, now: number) => ReturnType<ForwardTester['evaluate']>;
+
 export class ForwardTester {
   private busy = false;
   /** Ventanas con price to beat ya publicado: tokens, comisión y price to beat no cambian. */
   private windows = new Map<string, UpDownWindow>();
   public lastTick: { at_utc: string; recorded: number; resolved: number; errors: string[] } | null = null;
 
-  constructor(private ctx: ServiceContext, private paper: PaperService) {}
+  constructor(private ctx: ServiceContext, private paper: PaperService, private measure: MeasureService) {}
 
   config(): AutoConfig {
     const r = this.ctx.db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'autopredict'");
@@ -166,42 +169,56 @@ export class ForwardTester {
   }
 
   /** Un paso del programador. Seguro de llamar a menudo (idempotente). */
-  async tick(): Promise<{ recorded: number; resolved: number; traded: number; errors: string[] }> {
-    if (this.busy) return { recorded: 0, resolved: 0, traded: 0, errors: [] };
+  async tick(): Promise<{ recorded: number; resolved: number; traded: number; measured: number; errors: string[] }> {
+    if (this.busy) return { recorded: 0, resolved: 0, traded: 0, measured: 0, errors: [] };
     this.busy = true;
     const errors: string[] = [];
     let recorded = 0;
     let resolved = 0;
     let traded = 0;
+    let measured = 0;
     try {
       const cfg = this.config();
       // Primero se liquida: los frenos deben conocer las pérdidas ya resueltas antes de decidir.
       resolved += await this.paper.settle(errors);
-      if (cfg.enabled) {
+      const run = this.measure.active();
+      const pairs = [...new Set([...(cfg.enabled ? cfg.pairs : []), ...(run?.config.pairs ?? [])])];
+      if (pairs.length) {
         // En paralelo: en el último minuto, revisar los pares uno tras otro llegaba tarde. La compra en sí es síncrona,
         // así que los frenos y el saldo ven siempre las posiciones abiertas por los demás pares.
-        await Promise.all(cfg.pairs.map(async (pair) => {
+        await Promise.all(pairs.map(async (pair) => {
           const [asset, interval] = pair.split(':') as [UpDownAsset, UpDownInterval];
           if (!UPDOWN_INTERVALS[interval]) return;
           try {
-            if (await this.maybeRecord(asset, interval, this.ctx.provider.nowSec(), cfg)) recorded++;
-            if (cfg.auto_trade && cfg.trade_mode === 'late' && (await this.maybeLateTrade(asset, interval, cfg))) traded++;
+            // Piloto y medición comparten la misma evaluación: una sola descarga por par y paso.
+            let shared: ReturnType<ForwardTester['evaluate']> | undefined;
+            const ev: Evaluate = (slug, start, now) => (shared ??= this.evaluate(slug, asset, start, now, cfg));
+            const due = run && this.measure.due(run, asset, interval, this.ctx.provider.nowSec());
+            if (run && due) {
+              const e = await ev(due.slug, due.start, this.ctx.provider.nowSec());
+              if (this.measure.record(run, due.checkpoint, e)) measured++;
+            }
+            if (!cfg.enabled || !cfg.pairs.includes(pair)) return;
+            if (await this.maybeRecord(asset, interval, this.ctx.provider.nowSec(), cfg, ev)) recorded++;
+            if (cfg.auto_trade && cfg.trade_mode === 'late' && (await this.maybeLateTrade(asset, interval, cfg, ev))) traded++;
           } catch (e) {
             errors.push(`${pair}: ${(e as Error).message}`);
           }
         }));
       }
       resolved += await this.resolvePending(this.ctx.provider.nowSec(), errors);
+      measured += await this.measure.resolve(errors);
     } finally {
       this.busy = false;
     }
     this.lastTick = { at_utc: nowIso(this.ctx), recorded, resolved, errors };
     if (errors.length) this.ctx.log('warn', `forward-test: ${errors.join(' | ')}`);
-    return { recorded, resolved, traded, errors };
+    return { recorded, resolved, traded, measured, errors };
   }
 
   /** Ventana, libros y predicción con lo disponible en `now`. */
   private async evaluate(slug: string, asset: UpDownAsset, start: number, now: number, cfg: AutoConfig) {
+    const t0 = Date.now();
     const source = this.ctx.provider.source;
     const key = `${source}|${slug}`;
     let w = this.windows.get(key) ?? null;
@@ -227,7 +244,7 @@ export class ForwardTester {
     const down = applyBook({ outcome_token_id: w.down_token_id, outcome_label: 'Down', indicative_price: w.down_indicative }, bookDown);
     const p = computePrediction(w, up, down, klines, now, Number(cfg.min_edge), source === 'fixture-simulado', twap);
     if (!p.ok || !p.output || !p.recommendation) throw new Error(`sin predicción para ${slug}: ${p.error}`);
-    return { w, bookUp, bookDown, up, down, klines, p, output: p.output, recommendation: p.recommendation, tokens: { up: w.up_token_id, down: w.down_token_id } };
+    return { now, latency_ms: Date.now() - t0, w, bookUp, bookDown, up, down, klines, p, output: p.output, recommendation: p.recommendation, tokens: { up: w.up_token_id, down: w.down_token_id } };
   }
 
   /**
@@ -259,7 +276,7 @@ export class ForwardTester {
   }
 
   /** Modo «último minuto»: en cada paso del tramo final reevalúa y compra UNA vez si se cumplen todas las condiciones. */
-  private async maybeLateTrade(asset: UpDownAsset, interval: UpDownInterval, cfg: AutoConfig): Promise<boolean> {
+  private async maybeLateTrade(asset: UpDownAsset, interval: UpDownInterval, cfg: AutoConfig, evaluate: Evaluate): Promise<boolean> {
     const now = this.ctx.provider.nowSec();
     const start = windowStartFor(now, interval);
     const end = start + UPDOWN_INTERVALS[interval];
@@ -267,7 +284,7 @@ export class ForwardTester {
     const slug = updownSlug(asset, interval, start);
     const source = this.ctx.provider.source;
     if (this.ctx.db.get("SELECT 1 FROM paper_positions WHERE slug = ? AND source = ? AND origin = 'poly-auto'", [slug, source])) return false;
-    const e = await this.evaluate(slug, asset, start, now, cfg);
+    const e = await evaluate(slug, start, now);
     const side = e.output.p_up >= 0.5 ? 'up' : 'down';
     const prob = Math.max(e.output.p_up, e.output.p_down);
     const row = this.ctx.db.get<{ id: string; inputs: string }>('SELECT id, inputs FROM updown_predictions WHERE slug = ? AND source = ?', [slug, source]);
@@ -287,7 +304,7 @@ export class ForwardTester {
     return traded;
   }
 
-  private async maybeRecord(asset: UpDownAsset, interval: UpDownInterval, now: number, cfg: AutoConfig): Promise<boolean> {
+  private async maybeRecord(asset: UpDownAsset, interval: UpDownInterval, now: number, cfg: AutoConfig, evaluate: Evaluate): Promise<boolean> {
     const len = UPDOWN_INTERVALS[interval];
     const start = windowStartFor(now, interval);
     const end = start + len;
@@ -298,7 +315,7 @@ export class ForwardTester {
     const source = this.ctx.provider.source;
     if (this.ctx.db.get('SELECT 1 FROM updown_predictions WHERE slug = ? AND source = ?', [slug, source])) return false;
 
-    const e = await this.evaluate(slug, asset, start, now, cfg);
+    const e = await evaluate(slug, start, now);
     const { w, bookUp, bookDown, up, down, klines, p } = e;
 
     // Si se recomienda operar: simular la compra recorriendo el libro real del lado elegido.

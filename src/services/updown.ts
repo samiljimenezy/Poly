@@ -80,7 +80,8 @@ export function computePrediction(w: UpDownWindow, up: OutcomeQuote | undefined,
     price_time_sec: r.price_time,
     ptb_source,
     basis_bps: ref.opening_average && w.price_to_beat ? (ref.opening_average / w.price_to_beat - 1) * 10000 : undefined,
-    market_p_up: marketProbUp(n(up?.mid), n(up?.indicative_price ?? w.up_indicative)),
+    // Sin vendedores (o compradores) no hay punto medio: vale el mejor precio que queda, no el indicativo, que llega atrasado.
+    market_p_up: marketProbUp(n(up?.mid ?? up?.bid ?? up?.ask), n(up?.indicative_price ?? w.up_indicative)),
     recommendation: recommend(r.output, { ask: n(up?.ask) }, { ask: n(down?.ask) }, fee_rate, minEdge),
   };
 }

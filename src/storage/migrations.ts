@@ -259,6 +259,50 @@ CREATE TABLE paper_positions (
 CREATE INDEX idx_pos_status ON paper_positions(source, status, window_end_utc);
 `,
   },
+  {
+    version: 5,
+    name: 'modo_medicion',
+    sql: `
+CREATE TABLE measure_runs (
+  id TEXT PRIMARY KEY,
+  source TEXT NOT NULL,
+  started_at_utc TEXT NOT NULL,
+  ended_at_utc TEXT,
+  end_reason TEXT,
+  model_version TEXT NOT NULL,
+  config TEXT NOT NULL
+);
+CREATE UNIQUE INDEX idx_measure_active ON measure_runs(source) WHERE ended_at_utc IS NULL;
+CREATE TABLE measure_checks (
+  id TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL REFERENCES measure_runs(id),
+  slug TEXT NOT NULL,
+  asset TEXT NOT NULL,
+  interval TEXT NOT NULL,
+  window_end_utc TEXT NOT NULL,
+  checkpoint INTEGER NOT NULL,
+  seconds_left INTEGER NOT NULL,
+  checked_at_utc TEXT NOT NULL,
+  latency_ms INTEGER NOT NULL,
+  p_up REAL NOT NULL,
+  market_p_up REAL,
+  expected_move_bps REAL,
+  move_bps REAL,
+  basis_bps REAL,
+  agitation REAL,
+  fee_rate TEXT NOT NULL,
+  up_bid TEXT, up_bid_size TEXT, up_ask TEXT, up_ask_size TEXT,
+  down_bid TEXT, down_bid_size TEXT, down_ask TEXT, down_ask_size TEXT,
+  up_cost TEXT, down_cost TEXT,
+  delayed_status TEXT NOT NULL CHECK (delayed_status IN ('pendiente','ok','fallo')),
+  up_cost_delayed TEXT, down_cost_delayed TEXT,
+  status TEXT NOT NULL CHECK (status IN ('pendiente','resuelta','sin_resolucion')),
+  winner TEXT CHECK (winner IS NULL OR winner IN ('Up','Down')),
+  UNIQUE (run_id, slug, checkpoint)
+);
+CREATE INDEX idx_measure_status ON measure_checks(status, window_end_utc);
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

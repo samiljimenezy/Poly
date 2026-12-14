@@ -160,6 +160,13 @@ await win.waitForSelector('text=✓ idéntica');
 ok('backtest reproducible desde la UI', true);
 await shot('07-backtest');
 
+// Medición
+await nav('Medición');
+await win.click('button:has-text("Empezar a medir")');
+await win.waitForSelector('text=Medición en marcha');
+ok('Medición: se inicia con reglas congeladas y muestra el avance sin veredicto', await win.isVisible('text=Todavía no se puede concluir nada'));
+await shot('07b-medicion');
+
 // Ajustes
 await nav('Ajustes');
 await win.waitForSelector('text=POLY 0.');

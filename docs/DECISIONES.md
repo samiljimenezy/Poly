@@ -139,3 +139,12 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - Los pares se revisan en paralelo: con cuatro pares, la revisión en vivo bajó de 3,5 s (máx. 11,3) a 1,9 s de mediana (máx. 4,5).
 - **Límite observado en vivo (2026-12-14)**: en 6 ventanas × 4 pares no hubo ninguna compra. Cuando el resultado está casi decidido, el libro del lado probable suele quedarse sin vendedores (p. ej. 99 bids a 0,99 y 0 asks), comprobado en la respuesta directa de `/books`. Una probabilidad ≥ 90 % a menudo no se puede comprar.
 - Los valores por defecto son un punto de partida sin validar. El backtest no puede probar decisiones entre minutos: este modo se mide en vivo.
+
+## D27 · Modo de medición (2026-12-14, contrato 1.8.0, esquema v5)
+- Objetivo: saber si hay ventaja **antes** de cualquier otra cosa. No compra, ni con dinero ficticio; funciona aunque el piloto esté apagado y comparte con él la descarga.
+- **Reglas congeladas** por medición (umbrales, importe, pares, versión del modelo). Un modelo nuevo la cierra sola. Así no se mezclan reglas distintas.
+- La decisión usa el precio visto; la ganancia se calcula con el precio 1,5 s después, recorriendo el libro para todo el importe y con comisión. Si la segunda lectura falla, esa compra se excluye y queda marcada.
+- **Margen de error agrupado por instante de cierre**: BTC, ETH, SOL y XRP se mueven juntos; contarlos como independientes fingiría más muestra.
+- **Veredicto sólo a 60 s**, fijado de antemano, con ≥ 2000 ventanas distintas, ≥ 100 compras y ≥ 10 pérdidas. Los demás instantes son exploratorios.
+- La agitación (movimiento de 5 min frente al de 1 h) se mide por tercios y no filtra nada.
+- Prueba con la app y la API reales (2026-12-14, 26 min, dinero ficticio, 16 operaciones): saldo cuadrado al céntimo, sin errores de pantalla, y se recuperó sola de un corte de red. Destapó un fallo: sin vendedores, «Mercado dice» usaba un precio indicativo atrasado (19,5 % con el libro en 99 %), lo que también hacía parecer peor al mercado en el marcador. Corregido: se usa el mejor precio que quede en el libro.

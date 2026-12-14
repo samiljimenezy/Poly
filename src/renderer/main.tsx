@@ -11,9 +11,10 @@ import { Detail } from './screens/Detail';
 import { Analyzer } from './screens/Analyzer';
 import { Journal } from './screens/Journal';
 import { Backtest } from './screens/Backtest';
+import { Measure } from './screens/Measure';
 import { Settings } from './screens/Settings';
 
-export type Screen = 'updown' | 'overview' | 'markets' | 'detail' | 'analyzer' | 'journal' | 'backtest' | 'settings';
+export type Screen = 'updown' | 'overview' | 'markets' | 'detail' | 'analyzer' | 'journal' | 'backtest' | 'measure' | 'settings';
 export interface Route { screen: Screen; marketId?: string; tokenId?: string; q?: string }
 export type Nav = (r: Route) => void;
 
@@ -25,6 +26,7 @@ const NAV: [Screen, string, string][] = [
   ['analyzer', 'Analizador', 'analyzer'],
   ['journal', 'Diario', 'journal'],
   ['backtest', 'Backtest', 'backtest'],
+  ['measure', 'Medición', 'measure'],
 ];
 
 interface DataStatus { source: string; last_ok_utc: string | null; last_error: string | null; last_error_utc: string | null }
@@ -120,6 +122,7 @@ function App() {
           {route.screen === 'analyzer' && <Analyzer nav={nav} marketId={route.marketId} tokenId={route.tokenId} />}
           {route.screen === 'journal' && <Journal nav={nav} />}
           {route.screen === 'backtest' && <Backtest />}
+          {route.screen === 'measure' && <Measure />}
           {route.screen === 'settings' && <Settings info={info} onInfo={(i) => { setInfo(i); refreshStatus(); }} />}
         </div>
       </main>

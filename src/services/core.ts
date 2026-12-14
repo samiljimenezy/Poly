@@ -16,6 +16,7 @@ import { NoRemoteChannel, UpdateService } from '../updates/updates';
 import { UpDownService } from './updown';
 import { ForwardTester } from './forward';
 import { PaperService } from './paper';
+import { MeasureService } from './measure';
 
 export interface CoreOptions {
   db: Db;
@@ -40,7 +41,8 @@ export function createCore(o: CoreOptions) {
   const backtest = new BacktestService(ctx);
   const updown = new UpDownService(ctx, (d, t) => o.onProgress?.('dataset', d, t));
   const paper = new PaperService(ctx);
-  const forward = new ForwardTester(ctx, paper);
+  const measure = new MeasureService(ctx);
+  const forward = new ForwardTester(ctx, paper, measure);
   const data = new DataService(ctx);
   const updates = new UpdateService(new NoRemoteChannel(), o.appVersion);
   const status = { last_ok_utc: null as string | null, last_error: null as string | null, last_error_utc: null as string | null };
@@ -106,6 +108,10 @@ export function createCore(o: CoreOptions) {
     'fw.schedule': () => forward.schedule(),
     'fw.brakes': () => forward.brakes(),
     'fw.resumeBrakes': () => forward.resumeBrakes(),
+    'ms.status': () => ({ active: measure.active(), runs: measure.runs() }),
+    'ms.start': (a) => measure.start(a),
+    'ms.stop': () => measure.stop(),
+    'ms.report': (a) => measure.report(a.checkpoint, a.run_id),
     'paper.summary': () => paper.summary(),
     'paper.deposit': (a) => paper.deposit(a.amount),
     'paper.withdraw': (a) => paper.withdraw(a.amount),

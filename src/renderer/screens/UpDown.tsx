@@ -526,7 +526,7 @@ function TradeBox({ asset, interval, cur, remaining, onDone }: { asset: Asset; i
     setBusy(key);
     try {
       const r = (await fn()) as PaperPosition;
-      toast(r && r.shares ? `${ok}: ${Number(r.shares).toFixed(2)} part. a ${Number(r.avg_price).toFixed(3)} · coste ${Number(r.cost).toFixed(2)} USDC${r.note ? ` · ${r.note}` : ''}` : ok);
+      toast(r?.status === 'vendida' ? `${ok}: cobraste ${Number(r.payout).toFixed(2)} USDC · resultado ${signed(r.pnl)} USDC` : r && r.shares ? `${ok}: ${Number(r.shares).toFixed(2)} part. a ${Number(r.avg_price).toFixed(3)} · coste ${Number(r.cost).toFixed(2)} USDC${r.note ? ` · ${r.note}` : ''}` : ok);
       window.dispatchEvent(new Event('poly:paper'));
       refresh();
       onDone();
@@ -543,8 +543,8 @@ function TradeBox({ asset, interval, cur, remaining, onDone }: { asset: Asset; i
       <div class="stack">
         <div class="row wrap" style={{ alignItems: 'flex-end' }}>
           <Field label="Importe (USDC)"><input class="input" style={{ width: 120 }} value={amount} onInput={(e) => setAmount((e.target as HTMLInputElement).value)} /></Field>
-          <button class="btn buy-up" disabled={closedWin || !!busy} onClick={() => act('up', () => call('paper.buy', { asset, interval, side: 'Up', amount }), 'Compraste Up')}>{busy === 'up' ? <span class="spinner" /> : '▲'} Comprar Up · {price(cur.up?.ask, 2)}</button>
-          <button class="btn buy-down" disabled={closedWin || !!busy} onClick={() => act('down', () => call('paper.buy', { asset, interval, side: 'Down', amount }), 'Compraste Down')}>{busy === 'down' ? <span class="spinner" /> : '▼'} Comprar Down · {price(cur.down?.ask, 2)}</button>
+          <button class="btn buy-up" disabled={closedWin || !!busy || !cur.up?.ask} title={cur.up?.ask ? undefined : 'Nadie vende Up ahora mismo'} onClick={() => act('up', () => call('paper.buy', { asset, interval, side: 'Up', amount }), 'Compraste Up')}>{busy === 'up' ? <span class="spinner" /> : '▲'} Comprar Up · {price(cur.up?.ask, 2)}</button>
+          <button class="btn buy-down" disabled={closedWin || !!busy || !cur.down?.ask} title={cur.down?.ask ? undefined : 'Nadie vende Down ahora mismo'} onClick={() => act('down', () => call('paper.buy', { asset, interval, side: 'Down', amount }), 'Compraste Down')}>{busy === 'down' ? <span class="spinner" /> : '▼'} Comprar Down · {price(cur.down?.ask, 2)}</button>
           <button class="btn follow" disabled={closedWin || !!busy || !rec || rec.action === 'none'} title={rec?.reason} onClick={() => act('poly', () => call('paper.followPoly', { asset, interval, amount }), 'Seguiste a POLY')}>⚡ Seguir a POLY{rec && rec.action !== 'none' ? ` (${rec.action === 'up' ? 'Up' : 'Down'})` : ' · no opera ahora'}</button>
         </div>
         <div class="tiny dim">Se compra al libro real del momento recorriendo los asks, con comisión {cur.prediction?.fee_rate ?? '0.07'}. Al cierre se cobra solo: 1 USDC por participación si aciertas, 0 si no. Puedes vender antes al mejor bid.</div>

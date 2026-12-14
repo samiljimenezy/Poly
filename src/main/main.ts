@@ -122,7 +122,7 @@ async function start() {
   // Programador de predicciones automáticas (forward test). Sólo mientras la app está abierta.
   const fwTimer = setInterval(() => {
     core?.forward.tick().then((r) => {
-      if (r.recorded || r.resolved || r.traded) win?.webContents.send('poly:progress', { task: 'forward', done: r.recorded, total: r.resolved });
+      if (r.recorded || r.resolved || r.traded || r.measured) win?.webContents.send('poly:progress', { task: 'forward', done: r.recorded, total: r.resolved });
     }).catch((e) => log('warn', `forward tick: ${(e as Error).message}`));
   }, 5000);
   app.on('before-quit', () => clearInterval(fwTimer));
@@ -227,7 +227,7 @@ async function handle(method: Method, a: any): Promise<unknown> { // eslint-disa
       const def = `poly-${a.kind}-${new Date().toISOString().slice(0, 10)}.${ext}`;
       const r = await dialog.showSaveDialog(win!, { defaultPath: path.join(app.getPath('documents'), def), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
       if (r.canceled || !r.filePath) return null;
-      const content = a.kind === 'json' ? JSON.stringify(c.data.exportAll(), null, 2) : c.data.csv(a.kind === 'csv-analyses' ? 'analyses' : 'trades');
+      const content = a.kind === 'json' ? JSON.stringify(c.data.exportAll(), null, 2) : c.data.csv(a.kind === 'csv-analyses' ? 'analyses' : a.kind === 'csv-measure' ? 'measure' : 'trades');
       fs.writeFileSync(r.filePath, a.kind === 'json' ? content : '﻿' + content, 'utf8');
       return r.filePath;
     }

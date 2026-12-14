@@ -3,9 +3,9 @@ import { LATEST_SCHEMA_VERSION } from '../storage/migrations';
 import type { ServiceContext } from './context';
 import { nowIso } from './context';
 
-export const EXPORT_TABLES = ['watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'settings'] as const;
+export const EXPORT_TABLES = ['watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'measure_runs', 'measure_checks', 'settings'] as const;
 // Orden de inserción respetando claves foráneas.
-const IMPORT_ORDER = ['settings', 'watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions'] as const;
+const IMPORT_ORDER = ['settings', 'watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'measure_runs', 'measure_checks'] as const;
 
 export interface ExportBundle {
   format: 'poly-export';
@@ -24,8 +24,10 @@ export class DataService {
     return { format: 'poly-export', schema_version: this.ctx.db.schemaVersion(), app_version: this.ctx.appVersion, exported_at_utc: nowIso(this.ctx), tables };
   }
 
-  csv(kind: 'analyses' | 'trades'): string {
-    const rows = kind === 'analyses'
+  csv(kind: 'analyses' | 'trades' | 'measure'): string {
+    const rows = kind === 'measure'
+      ? this.ctx.db.all<Record<string, unknown>>('SELECT r.source, r.model_version, c.* FROM measure_checks c JOIN measure_runs r ON r.id = c.run_id ORDER BY c.checked_at_utc')
+      : kind === 'analyses'
       ? this.ctx.db.all<Record<string, unknown>>('SELECT id, created_at_utc, market_id, question, outcome_label, user_probability, stake, effective_price, data_source, thesis FROM analyses ORDER BY created_at_utc')
       : this.ctx.db.all<Record<string, unknown>>('SELECT id, analysis_id, market_id, outcome_label, state, entry_price, shares, entry_fee, entry_cost, exit_price, exit_fee, resolution, payout, pnl, created_at_utc, updated_at_utc FROM paper_trades ORDER BY created_at_utc');
     if (!rows.length) return '';

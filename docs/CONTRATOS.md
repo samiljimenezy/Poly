@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.7.0
+# Contratos de datos — versión 1.8.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.7.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.8.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -217,6 +217,14 @@ Series de tokens de datasets Up/Down: `t` = instante observado y `resolution_sec
 
 En `updown_predictions`, `inputs.paper` es la nota del piloto y se actualiza mientras vigila; la predicción sigue siendo inmutable.
 
+## Modo de medición (1.8.0, esquema v5)
+
+`measure_runs`: una fila por medición con `model_version` y `config` congelada `{ pairs, checkpoints, stake, delay_ms, min_prob, min_edge, primary }`. Como máximo una activa por fuente.
+
+`measure_checks`: una fila por medición, ventana e instante (120, 60, 45, 30 y 20 s; tolerancia 10 s). Guarda probabilidades, mejores bid/ask y tamaños, `up_cost`/`down_cost` (coste por participación de comprar todo el importe, con comisión; null = no alcanzaba), los mismos costes tras `delay_ms` con `delayed_status` (`ok`, `fallo`, `pendiente`), `agitation`, `latency_ms` y el ganador.
+
+`ms.status`, `ms.start`, `ms.stop`, `ms.report({ checkpoint, run_id? })` → `MeasureReport`. `data.export` admite `csv-measure`; las dos tablas entran en `poly-export`.
+
 ## Exportación (`poly-export`)
 
 `{ format: 'poly-export', schema_version, app_version, exported_at_utc, tables: { watchlist, notes, market_snapshots, rules_snapshots, rules_interpretations, analyses, paper_trades, resolutions, datasets, backtest_runs, settings } }`. Sin secretos (POLY no guarda ninguno). La importación rechaza esquemas más nuevos que el instalado.
@@ -229,6 +237,7 @@ En `updown_predictions`, `inputs.paper` es la nota del piloto y se actualiza mie
 | 1.3.0 | 2026-12-13 | Dinero ficticio (cuenta, movimientos, posiciones), auto-operar de POLY con saldo, capital en backtest. |
 | 1.4.0 | 2026-12-13 | Piloto automático: modos `edge`/`direction`, precio máximo, confianza mínima; `fw.activity`, `fw.schedule`. |
 | 1.5.0 | 2026-12-14 | Actualización manual desde archivo: `InstallerCandidate`, `InstallerInfo`, `updates.pickInstaller/scanInstallers/inspect/install`. |
+| 1.8.0 | 2026-12-14 | Modo de medición: `measure_runs`, `measure_checks`, `ms.*`, `csv-measure`. |
 | 1.7.0 | 2026-12-14 | Piloto: modo `late`, frenos, `fw.brakes`, `fw.resumeBrakes`. |
 | 1.6.0 | 2026-12-14 | Promedios de la referencia (`opening_average`, `final_seconds`), `expected_final`, `basis_bps`, `reference_to_beat`; series de tokens Up/Down sin liquidación ni atraso. |
 | 1.2.0 | 2026-12-13 | Predicción POLY (modelo, recomendación), forward test (`updown_predictions`), señal `model` y `model_eval`; motor `poly-backtest-1.2.0`. |
