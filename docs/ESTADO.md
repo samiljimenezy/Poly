@@ -2,7 +2,7 @@
 
 **Última actualización:** 2026-12-14 · **Versión actual:** 0.7.0 (esquema SQLite v5, contrato 1.8.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
 
-## Novedades 0.7.0 (rama `fix/modelo-updown`) — modelo corregido, piloto de último minuto y medición
+## Novedades 0.7.0 (rama `lenin/0.7.0`) — modelo corregido, piloto de último minuto y medición
 
 Contrato 1.8.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`, esquema SQLite v5. Motivos y medidas en `docs/DECISIONES.md` D25 a D27.
 
