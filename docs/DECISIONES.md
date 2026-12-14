@@ -119,6 +119,7 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 
 ## D24 · Repositorio en GitHub (2026-12-14)
 - El megaprompt decía no crear repositorio remoto «en esta etapa». El usuario pidió expresamente subir el código a su repositorio `https://github.com/samiljimenezy/Poly`; se sube a petición suya.
-- Se sube sólo el código fuente, pruebas, documentación, scripts e icono. No se suben `node_modules/`, `app/`, `dist/` ni `releases/` (los instaladores pesan ~121 MB, más que el límite de 100 MB por archivo de GitHub); siguen entregándose en la carpeta local con su SHA-256 en `docs/ESTADO.md`.
-- No hay secretos en el repositorio (POLY no guarda claves). No se crean Releases ni se publica nada más.
+- Se suben el código fuente, pruebas, documentación, scripts, icono y `releases/0.6.0/` con el instalador **partido en 2 trozos** (`POLY-Setup-0.6.0.exe.part1/.part2`, < 100 MB cada uno, el límite por archivo de GitHub) más `UNIR.cmd` (une y comprueba el SHA-256), `SHA256SUMS.txt` y `NOTAS-RELEASE.md`. Instrucciones en `releases/README.md`. No se suben `node_modules/`, `app/`, `dist/` ni las versiones 0.1.0–0.5.0 (decisión del usuario: sólo la última).
+- Desde esta sesión no se pudieron usar Git LFS (la subida al almacenamiento de GitHub fue rechazada: «Authorization error») ni GitHub Releases (bloqueado para este tipo de sesión). No se intentó rodear esos bloqueos. `releases/subir-releases.ps1` (sólo en la carpeta local) crea las Releases desde el PC del usuario con su propia sesión de `gh`, si las quiere.
+- No hay secretos en el repositorio (POLY no guarda claves).
 

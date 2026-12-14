@@ -1,0 +1,27 @@
+# Instaladores de POLY
+
+GitHub no admite archivos de más de 100 MB y el instalador pesa ~121 MB, por eso aquí va **partido en 2 trozos**.
+
+## POLY 0.6.0 (`releases/0.6.0/`)
+
+1. Descarga los 4 archivos de la carpeta `0.6.0` en una misma carpeta de tu PC:
+   `POLY-Setup-0.6.0.exe.part1`, `POLY-Setup-0.6.0.exe.part2`, `UNIR.cmd` y `SHA256SUMS.txt`
+   (o clona el repositorio entero con `git clone https://github.com/samiljimenezy/Poly.git`).
+2. Doble clic en **`UNIR.cmd`**: une las partes en `POLY-Setup-0.6.0.exe` y comprueba su SHA-256.
+3. Ejecuta `POLY-Setup-0.6.0.exe`. No está firmado: si Windows muestra SmartScreen, pulsa «Más información» → «Ejecutar de todas formas».
+
+A mano, sin el `.cmd` (cmd de Windows):
+
+```
+copy /b POLY-Setup-0.6.0.exe.part1 + POLY-Setup-0.6.0.exe.part2 POLY-Setup-0.6.0.exe
+certutil -hashfile POLY-Setup-0.6.0.exe SHA256
+```
+
+SHA-256 esperado de `POLY-Setup-0.6.0.exe`: `9ec809b08e78cb6133ee273243096eb2547368e480fd0e2ece3f49a908d08ddd`
+POLY.exe instalado (`%LOCALAPPDATA%\Programs\POLY\POLY.exe`): `29db21d3d8818107456c6f4e97ec7e5c3b655b9ba6a475b3ad05a14a05ba9923`
+
+Tus datos (`%APPDATA%\POLY`) se conservan al instalar encima de una versión anterior. Desde la 0.6.0 también puedes actualizar desde POLY: **Ajustes → Actualizar desde un archivo** (con `SHA256SUMS.txt` en la misma carpeta que el Setup unido).
+
+Las versiones anteriores (0.1.0–0.5.0) no se suben; sus hashes están en `docs/ESTADO.md`.
+
+> Sólo análisis y dinero **ficticio**: POLY no ejecuta órdenes reales, no conecta billeteras ni guarda claves privadas, y no promete ganancias.

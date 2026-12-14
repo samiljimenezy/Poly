@@ -4,9 +4,8 @@ dist/
 *.log
 .DS_Store
 capturas/
-# Instaladores y transferencias (pesan > 100 MB; se entregan aparte con su SHA-256)
-releases/
+# Transferencias temporales; el Setup unido por UNIR.cmd no se sube (va partido en releases/)
 _transfer/
-*.exe
+releases/**/*.exe
 *.blockmap
 Claude outputs/

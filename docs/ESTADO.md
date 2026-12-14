@@ -94,7 +94,7 @@
 
 ## Entregas
 
-Código fuente en GitHub: `https://github.com/samiljimenezy/Poly` (rama `main`; sin instaladores, ver D24).
+Código fuente en GitHub: `https://github.com/samiljimenezy/Poly` (rama `main`), con el Setup 0.6.0 partido en 2 trozos en `releases/0.6.0/` y `UNIR.cmd` para unirlo (ver `releases/README.md` y D24).
 
 Carpeta: `releases/<versión>/` dentro del proyecto. Instalación por usuario; ruta del ejecutable instalado: **`%LOCALAPPDATA%\Programs\POLY\POLY.exe`** (si eliges otra carpeta en el asistente, `POLY.exe` queda en esa carpeta). Datos: `%APPDATA%\POLY\`.
 
