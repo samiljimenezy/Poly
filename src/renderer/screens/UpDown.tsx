@@ -187,14 +187,14 @@ export function UpDown({ nav }: { nav: Nav }) {
             <div class="grid g2">
               <Card title="Precio del token Up" sub="buckets de 1 min · 0–1">
                 <LineChart height={190} yMin={0} yMax={1} yFmt={(v) => v.toFixed(2)} xFmt={(x) => hhmm(x)}
-                  series={[{ name: 'Up', color: 'var(--accent)', points: cur.up_series.map((p) => ({ x: p.t + p.resolution_seconds, y: p.price })) }]} />
+                  series={[{ name: 'Up', color: 'var(--accent)', points: cur.up_series.map((p) => ({ x: p.t, y: p.price })) }]} />
               </Card>
               <Card title="Subyacente vs price to beat" sub={data.reference.source === 'binance' ? 'Binance 1 min (referencia)' : 'simulado'}>
                 {cur.underlying.length < 2 ? <Empty title="Sin referencia">{data.reference.error ?? 'Aún no hay velas.'}</Empty> : (
                   <LineChart height={190} xFmt={(x) => hhmm(x)} yFmt={(v) => (asset === 'xrp' ? v.toFixed(4) : v.toFixed(0))}
                     series={[
                       { name: 'Referencia', color: '#C9D4E0', points: cur.underlying.map((k) => ({ x: k.t + 60, y: k.close })) },
-                      ...(cur.price_to_beat ? [{ name: 'Price to beat', color: 'var(--accent)', points: cur.underlying.map((k) => ({ x: k.t + 60, y: cur.price_to_beat! })) }] : []),
+                      ...(cur.reference_to_beat ? [{ name: 'Price to beat (escala de la referencia)', color: 'var(--accent)', points: cur.underlying.map((k) => ({ x: k.t + 60, y: cur.reference_to_beat! })) }] : []),
                     ]} />
                 )}
               </Card>
@@ -285,7 +285,7 @@ function PredictionCard({ p, remaining, asset }: { p?: LivePrediction; remaining
         <div class="d" />
       </div>
       <div class="grid g4 mt">
-        <div class="outcome-card"><span class="tiny dim">Movimiento vs price to beat</span><b class={o.move_bps >= 0 ? 'pos' : 'neg'}>{o.move_bps >= 0 ? '▲ +' : '▼ '}{o.move_bps.toFixed(1).replace('.', ',')} pb</b><span class="tiny dim">{p.ptb_source === 'binance-proxy' ? 'price to beat APROXIMADO (Binance)' : 'price to beat oficial'}</span></div>
+        <div class="outcome-card"><span class="tiny dim">Cierre esperado vs price to beat</span><b class={o.move_bps >= 0 ? 'pos' : 'neg'}>{o.move_bps >= 0 ? '▲ +' : '▼ '}{o.move_bps.toFixed(1).replace('.', ',')} pb</b><span class="tiny dim">{p.ptb_source === 'binance-proxy' ? 'price to beat APROXIMADO (Binance)' : 'price to beat oficial'}{p.basis_bps !== undefined ? ` · descontada diferencia Binance/Chainlink ${p.basis_bps.toFixed(1).replace('.', ',')} pb` : ''}</span></div>
         <div class="outcome-card"><span class="tiny dim">Movimiento típico hasta el cierre</span><b>±{o.expected_move_bps.toFixed(1).replace('.', ',')} pb</b><span class="tiny dim">volatilidad 1 h (EWMA, {p.vol_returns} datos)</span></div>
         <div class="outcome-card"><span class="tiny dim">Mercado dice (Up)</span><b>{pctTxt(p.market_p_up)}</b><span class="tiny dim">POLY dice {pctTxt(o.p_up)} · diferencia {p.market_p_up == null ? '—' : `${((o.p_up - p.market_p_up) * 100).toFixed(1).replace('.', ',')} pts`}</span></div>
         <div class="outcome-card"><span class="tiny dim">Ventaja por participación</span><b class={(rec.best_ev ?? -1) >= rec.min_edge ? 'pos' : ''}>Up {cents(rec.up?.ev_per_share)} · Down {cents(rec.down?.ev_per_share)}</b><span class="tiny dim">tras comisión {p.fee_rate} ({p.fee_status}) · mínimo {cents(rec.min_edge)}</span></div>
@@ -296,7 +296,8 @@ function PredictionCard({ p, remaining, asset }: { p?: LivePrediction; remaining
       </div>
       {showF && (
         <div class="mt">
-          <div class="formula"><b>z</b><code>ln(precio / price to beat) / (σ · √τ_ef)</code><span class="mono">{Number.isFinite(o.z) ? o.z.toFixed(3) : String(o.z)}</span></div>
+          <div class="formula"><b>z</b><code>ln(cierre esperado / promedio de Binance al inicio) / (σ · √τ_ef)</code><span class="mono">{Number.isFinite(o.z) ? o.z.toFixed(3) : String(o.z)}</span></div>
+          <div class="formula"><b>Cierre esperado</b><code>precio actual; en el último minuto, promedio ya transcurrido + resto al precio actual</code><span class="mono">{o.expected_final.toFixed(asset === 'xrp' ? 4 : 2)}</span></div>
           <div class="formula"><b>P(Up)</b><code>Φ(z) (normal estándar), tope 0,5 %–99,5 %</code><span class="mono">{o.p_up.toFixed(4)}</span></div>
           <div class="formula"><b>τ_ef</b><code>τ − 2·60/3 si τ ≥ 60 s; τ³/(3·60²) si no (cierre = TWAP 60 s)</code><span class="mono">{o.effective_seconds.toFixed(1)} s</span></div>
           <div class="formula"><b>σ</b><code>EWMA λ=0,94 de rendimientos log de 1 min (60 min), por √s</code><span class="mono">{p.sigma?.toExponential(3)}</span></div>

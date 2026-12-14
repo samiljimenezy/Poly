@@ -136,7 +136,7 @@ export function Backtest() {
                 <Field label="Nombre"><input class="input" value={st.name} onInput={(e) => set({ name: (e.target as HTMLInputElement).value })} /></Field>
                 <Field label="Versión"><input class="input" value={st.version} onInput={(e) => set({ version: (e.target as HTMLInputElement).value })} /></Field>
               </div>
-              <Field label="Instante de decisión" hint="Sólo se usan datos disponibles hasta ese instante (inicio de bucket + duración).">
+              <Field label="Instante de decisión" hint="Sólo se usan datos disponibles hasta ese instante. En Up/Down usa múltiplos de 60 s: el histórico del mercado tiene un precio por minuto.">
                 <div class="row">
                   <select class="input" style={{ flex: 1.4 }} value={dec.rule} onChange={(e) => {
                     const r = (e.target as HTMLSelectElement).value as Strategy['decision']['rule'];

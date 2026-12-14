@@ -3,7 +3,8 @@
  * Rutas verificadas el 2026-12-13 en docs.polymarket.com — ver docs/API_SOURCES.md.
  */
 import { ConnectorError, HttpClient, qs } from './http';
-import { BINANCE_SYMBOL, fetchBinanceKlines, type Kline, type UpDownAsset } from './updown';
+import type { SecondPrice } from '../analytics/updownModel';
+import { BINANCE_SYMBOL, fetchBinanceKlines, fetchBinanceSeconds, type Kline, type UpDownAsset } from './updown';
 
 export const GAMMA = 'https://gamma-api.polymarket.com';
 export const CLOB = 'https://clob.polymarket.com';
@@ -44,6 +45,8 @@ export interface MarketProvider {
   getPriceHistoryRange(tokenId: string, startSec: number, endSec: number, bucketSeconds: number): Promise<Raw>;
   /** Velas de 1 min del subyacente (referencia aproximada, NO fuente de resolución). */
   getReferenceKlines(asset: UpDownAsset, startSec: number, endSec: number): Promise<Kline[]>;
+  /** Precios por segundo del subyacente en [start, end), para reproducir los promedios (TWAP) de inicio y cierre. */
+  getReferenceSeconds(asset: UpDownAsset, startSec: number, endSec: number): Promise<SecondPrice[]>;
   /** Reloj de la fuente (s). */
   nowSec(): number;
 }
@@ -138,6 +141,10 @@ export class PolymarketProvider implements MarketProvider {
 
   async getReferenceKlines(asset: UpDownAsset, startSec: number, endSec: number) {
     return fetchBinanceKlines(this.http, BINANCE_SYMBOL[asset], startSec, endSec);
+  }
+
+  async getReferenceSeconds(asset: UpDownAsset, startSec: number, endSec: number) {
+    return fetchBinanceSeconds(this.http, BINANCE_SYMBOL[asset], startSec, endSec);
   }
 
   async listClosedMarkets(f: ClosedMarketFilter) {

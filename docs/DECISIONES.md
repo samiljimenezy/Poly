@@ -123,3 +123,11 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - Desde esta sesión no se pudieron usar Git LFS (la subida al almacenamiento de GitHub fue rechazada: «Authorization error») ni GitHub Releases (bloqueado para este tipo de sesión). No se intentó rodear esos bloqueos. `releases/subir-releases.ps1` (sólo en la carpeta local) crea las Releases desde el PC del usuario con su propia sesión de `gh`, si las quiere.
 - No hay secretos en el repositorio (POLY no guarda claves).
 
+
+## D25 · Corrección del modelo y del backtest Up/Down (2026-12-14, modelo 1.1.0, motor 1.4.0)
+- **Diferencia de base**: el modelo 1.0.0 comparaba el precio de Binance con el price to beat de Chainlink. En 576 ventanas reales de BTC 5m (12–14 dic 2026) Binance cotizó ~6 pb por encima (p5 3,9 · p95 7,9), tanto como el movimiento típico de una ventana (6,6 pb): predecía Up el 72 % de las veces cuando ocurría el 49 %. Ahora la referencia es el promedio de Binance en los mismos 60 s que fijan el price to beat. Sin ese promedio no se predice.
+- **Último minuto**: el cierre es un TWAP de 60 s; la parte transcurrida ya es fija y entra en el cierre esperado. Sin precios por segundo en ese tramo no se predice.
+- **Precio atrasado en el backtest**: `/v2/prices-history` da el precio al inicio del bucket, pero se usaba como precio de entrada 60 s después. Eso inventaba ganancias. Ahora se toma en su instante y se excluye la ventana si el precio tiene más de 5 s en la decisión (`UPDOWN_MAX_PRICE_AGE_SECONDS`). Consecuencia: sólo se pueden probar decisiones en múltiplos de 60 s (300 s en ventanas de más de 7 días).
+- **Fuga del resultado**: el histórico de un mercado resuelto termina con un punto de liquidación (0/1) que puede llevar hora anterior al cierre (123 de 576 ventanas). Se descarta junto al último tick.
+- El marcador sólo cuenta predicciones de la versión actual del modelo; las anteriores se conservan en la base.
+- **Qué NO demuestra**: en la misma muestra, el modelo corregido empata con el mercado en Brier. No hay evidencia de ventaja tras comisiones.

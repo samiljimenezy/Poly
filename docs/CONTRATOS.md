@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.5.0
+# Contratos de datos — versión 1.6.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.5.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.6.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -199,6 +199,16 @@ Señal de backtest `{ kind: 'model', min_edge, ptb_policy }`; el reporte añade 
 
 IPC (sólo proceso principal): `updates.pickInstaller()` → `InstallerInfo|null` (diálogo de Windows); `updates.scanInstallers()` → `{ roots, installers: InstallerCandidate[] }` (Descargas, Escritorio, Documentos, 3 niveles); `updates.inspect({path})` y `updates.install({path, sha256})` sólo aceptan rutas elegidas o encontradas en la sesión. `install` vuelve a calcular el hash, exige `can_install`, pide confirmación nativa, copia la base a `backups/poly-antes-de-actualizar-<actual>-a-<nueva>-….sqlite`, lanza el Setup y cierra POLY.
 
+## Promedios de la referencia Up/Down (1.6.0)
+
+`UpDownReference` añade `opening_average?` (promedio de Binance en los `twap_seconds` previos al inicio: price to beat en la escala de la referencia) y `final_seconds?: PricePoint[]` (precio por segundo del tramo final, `resolution_seconds: 1`, disponible en `t + 1`).
+
+Series de tokens de datasets Up/Down: `t` = instante observado y `resolution_seconds = 0`. Se descartan el último tick y el punto de liquidación de la fuente.
+
+`ModelOutput` añade `expected_final`; `move_bps` pasa a ser cierre esperado vs referencia. `LivePrediction` añade `basis_bps?`. `LiveWindow` añade `reference_to_beat?`. `MarketProvider` añade `getReferenceSeconds`.
+
+**Compatibilidad**: los datasets Up/Down anteriores se pueden abrir, pero sus ventanas se excluyen con motivo (precio atrasado o sin promedio). Hay que reconstruirlos. «Reproducir corrida» de corridas anteriores dará otro hash.
+
 ## Exportación (`poly-export`)
 
 `{ format: 'poly-export', schema_version, app_version, exported_at_utc, tables: { watchlist, notes, market_snapshots, rules_snapshots, rules_interpretations, analyses, paper_trades, resolutions, datasets, backtest_runs, settings } }`. Sin secretos (POLY no guarda ninguno). La importación rechaza esquemas más nuevos que el instalado.
@@ -211,5 +221,6 @@ IPC (sólo proceso principal): `updates.pickInstaller()` → `InstallerInfo|null
 | 1.3.0 | 2026-12-13 | Dinero ficticio (cuenta, movimientos, posiciones), auto-operar de POLY con saldo, capital en backtest. |
 | 1.4.0 | 2026-12-13 | Piloto automático: modos `edge`/`direction`, precio máximo, confianza mínima; `fw.activity`, `fw.schedule`. |
 | 1.5.0 | 2026-12-14 | Actualización manual desde archivo: `InstallerCandidate`, `InstallerInfo`, `updates.pickInstaller/scanInstallers/inspect/install`. |
+| 1.6.0 | 2026-12-14 | Promedios de la referencia (`opening_average`, `final_seconds`), `expected_final`, `basis_bps`, `reference_to_beat`; series de tokens Up/Down sin liquidación ni atraso. |
 | 1.2.0 | 2026-12-13 | Predicción POLY (modelo, recomendación), forward test (`updown_predictions`), señal `model` y `model_eval`; motor `poly-backtest-1.2.0`. |
 | 1.1.0 | 2026-12-13 | Up/Down: `UpDownWindow`, referencias de dataset, reglas de decisión en segundos, señal `underlying_move`, motor `poly-backtest-1.1.0`. Compatible hacia atrás: datasets/estrategias 1.0.0 siguen siendo válidos. |

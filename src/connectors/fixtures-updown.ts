@@ -148,15 +148,15 @@ export function simBook(tokenId: string, nowSec: number): Raw | null {
   return { asset_id: tokenId, market: 'sim', timestamp: String(nowSec * 1000), bids: bids.reverse(), asks: asks.reverse(), tick_size: '0.01', min_order_size: '5' };
 }
 
-/** Histórico del token por rango; buckets de `bucket` s; sólo hasta `nowSec`. */
+/** Histórico del token por rango; un punto cada `bucket` s con el precio AL INICIO del bucket (como la API real); sólo hasta `nowSec`. */
 export function simTokenHistory(tokenId: string, from: number, to: number, bucket: number, nowSec: number): Raw[] {
   const d = decodeId(tokenId);
   if (!d || !d.side) return [];
   const end = d.start + UPDOWN_INTERVALS[d.interval];
   const out: Raw[] = [];
   const first = Math.max(from, d.start - 600);
-  for (let t = Math.ceil(first / bucket) * bucket; t <= Math.min(to, end, nowSec) - bucket; t += bucket) {
-    const up = t < d.start ? 0.5 : simUpPrice(d.asset, d.start, end, t + bucket); // valor al cierre del bucket
+  for (let t = Math.ceil(first / bucket) * bucket; t <= Math.min(to, end - 1, nowSec); t += bucket) {
+    const up = t < d.start ? 0.5 : simUpPrice(d.asset, d.start, end, t);
     out.push({ timestamp: t, price: d.side === 'Up' ? up : +(1 - up).toFixed(2), resolution_seconds: bucket });
   }
   return out;

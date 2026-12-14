@@ -7,7 +7,8 @@ import {
 } from '../connectors/updown';
 import type { OrderBook, OutcomeQuote, PricePoint } from '../shared/contracts';
 import { Cache, nowIso, type ServiceContext } from './context';
-import { marketProbUp, predictFromSeries, recommend, type ModelOutput, type Recommendation } from '../analytics/updownModel';
+import type { MarketProvider } from '../connectors/polymarket';
+import { averageSeconds, marketProbUp, predictFromSeries, recommend, type SecondPrice, type ModelOutput, type Recommendation } from '../analytics/updownModel';
 
 /** Tasa de comisión para cripto según docs (trading/fees.md) si el mercado no publica feeSchedule. */
 export const CRYPTO_FEE_RATE_DOCS = 0.07;
@@ -21,6 +22,8 @@ export interface LivePrediction {
   price_used?: number;
   price_time_sec?: number;
   ptb_source?: 'gamma-eventMetadata' | 'binance-proxy' | 'simulado';
+  /** Diferencia Binance − Chainlink medida al inicio de la ventana (pb). El modelo la descuenta. */
+  basis_bps?: number;
   market_p_up?: number | null;
   fee_rate: number;
   fee_status: 'verificada' | 'categoria-docs';
@@ -29,8 +32,28 @@ export interface LivePrediction {
   computed_at_sec: number;
 }
 
+/** Promedios de la referencia que reproducen el TWAP de resolución. */
+export interface TwapReference {
+  opening_average?: number;
+  final_seconds?: SecondPrice[];
+}
+
+export const twapSecondsOf = (w: Pick<UpDownWindow, 'twap_lookback_seconds'>) => w.twap_lookback_seconds ?? 60;
+
+type SecondsFetcher = (from: number, to: number) => Promise<SecondPrice[]>;
+
+/** Descarga lo necesario para la ventana con lo disponible en `now`: promedio previo al inicio y tramo final transcurrido. */
+export async function loadTwapReference(provider: MarketProvider, w: UpDownWindow, now: number, fetchSeconds: SecondsFetcher = (a, b) => provider.getReferenceSeconds(w.asset, a, b)): Promise<TwapReference> {
+  const L = twapSecondsOf(w);
+  if (!(L > 0) || now < w.start_sec) return {};
+  const opening = averageSeconds(await fetchSeconds(w.start_sec - L, w.start_sec), w.start_sec - L, w.start_sec);
+  const from = w.end_sec - L;
+  const final_seconds = now > from ? await fetchSeconds(from, Math.min(now, w.end_sec)) : undefined;
+  return { opening_average: opening ?? undefined, final_seconds };
+}
+
 /** Calcula la predicción con lo disponible en `now` (sin datos posteriores). */
-export function computePrediction(w: UpDownWindow, up: OutcomeQuote | undefined, down: OutcomeQuote | undefined, klines: Kline[], now: number, minEdge: number, isSim: boolean): LivePrediction {
+export function computePrediction(w: UpDownWindow, up: OutcomeQuote | undefined, down: OutcomeQuote | undefined, klines: Kline[], now: number, minEdge: number, isSim: boolean, ref: TwapReference = {}): LivePrediction {
   const feeVerified = w.fee.status === 'verified' && w.fee.rate !== undefined;
   const fee_rate = feeVerified ? Number(w.fee.rate) : CRYPTO_FEE_RATE_DOCS;
   const base = { fee_rate, fee_status: (feeVerified ? 'verificada' : 'categoria-docs') as LivePrediction['fee_status'], min_edge: minEdge, computed_at_sec: now };
@@ -41,7 +64,7 @@ export function computePrediction(w: UpDownWindow, up: OutcomeQuote | undefined,
   const ptb_source: LivePrediction['ptb_source'] = w.price_to_beat !== undefined ? (isSim ? 'simulado' : 'gamma-eventMetadata') : 'binance-proxy';
   const closed = klines.filter((k) => k.t + 60 <= now).map((k) => ({ t: k.t, price: k.close, resolution_seconds: 60 }));
   const live = klines.filter((k) => k.t + 60 > now && k.t <= now).pop();
-  const r = predictFromSeries({ price_to_beat: ptb, closed, now_sec: now, end_sec: w.end_sec, now_price: live?.close, twap_seconds: w.twap_lookback_seconds ?? 60 });
+  const r = predictFromSeries({ price_to_beat: ptb, closed, now_sec: now, end_sec: w.end_sec, now_price: live?.close, twap_seconds: twapSecondsOf(w), ...ref });
   if ('error' in r) return { ...base, ok: false, error: r.error };
   const n = (x?: string) => (x !== undefined && x !== '' ? Number(x) : undefined);
   return {
@@ -53,6 +76,7 @@ export function computePrediction(w: UpDownWindow, up: OutcomeQuote | undefined,
     price_used: r.price_used,
     price_time_sec: r.price_time,
     ptb_source,
+    basis_bps: ref.opening_average && w.price_to_beat ? (ref.opening_average / w.price_to_beat - 1) * 10000 : undefined,
     market_p_up: marketProbUp(n(up?.mid), n(up?.indicative_price ?? w.up_indicative)),
     recommendation: recommend(r.output, { ask: n(up?.ask) }, { ask: n(down?.ask) }, fee_rate, minEdge),
   };
@@ -67,6 +91,8 @@ export interface LiveWindow extends UpDownWindow {
   up_series: PricePoint[];
   underlying: Kline[];
   underlying_last?: { t: number; price: number };
+  /** Price to beat expresado en la escala de la referencia (Binance): nivel comparable con `underlying`. */
+  reference_to_beat?: number;
   move_bps?: number;
   prediction?: LivePrediction;
 }
@@ -138,6 +164,7 @@ export class UpDownService {
 
     let current: LiveWindow | null = null;
     let refError: string | undefined;
+    let twap: TwapReference = {};
     if (cur) {
       current = { ...cur, books: [], up_series: [], underlying: [] };
       const toks = [cur.up_token_id, cur.down_token_id].filter(Boolean) as string[];
@@ -156,17 +183,24 @@ export class UpDownService {
       try {
         const kr = await this.cache.fetch(`udref:${asset}:${cur.start_sec}`, 5, () => this.ctx.provider.getReferenceKlines(asset, cur.start_sec - 3660, Math.min(now, cur.end_sec)));
         current.underlying = kr.data as Kline[];
+        // El promedio de inicio ya no cambia pasados unos segundos; el tramo final crece cada segundo.
+        twap = await loadTwapReference(this.ctx.provider, cur, now, async (a, b) => {
+          const ttl = b <= now - 10 ? 3600 : 2;
+          const r = await this.cache.fetch(`udsec:${asset}:${a}${ttl === 2 ? ':parcial' : ''}`, ttl, () => this.ctx.provider.getReferenceSeconds(asset, a, b));
+          return r.data as SecondPrice[];
+        });
+        current.reference_to_beat = twapSecondsOf(cur) > 0 ? twap.opening_average : cur.price_to_beat;
         const last = current.underlying[current.underlying.length - 1];
         if (last) {
           current.underlying_last = { t: last.t + 60, price: last.close };
-          if (cur.price_to_beat) current.move_bps = (last.close / cur.price_to_beat - 1) * 10000;
+          if (current.reference_to_beat) current.move_bps = (last.close / current.reference_to_beat - 1) * 10000;
         }
       } catch (e) {
         refError = (e as Error).message;
       }
       current.prediction = refError
         ? { ok: false, error: `Sin referencia del subyacente: ${refError}`, fee_rate: CRYPTO_FEE_RATE_DOCS, fee_status: 'categoria-docs', min_edge: minEdge, computed_at_sec: now }
-        : computePrediction(cur, current.up, current.down, current.underlying, now, minEdge, isSim);
+        : computePrediction(cur, current.up, current.down, current.underlying, now, minEdge, isSim, twap);
       // Para los gráficos basta la ventana (los 60 min previos sólo sirven para la volatilidad).
       current.underlying = current.underlying.filter((k) => k.t >= cur.start_sec - 600);
     }
@@ -216,6 +250,17 @@ export class UpDownService {
         refErr = (e as Error).message;
       }
     }
+    // Precios por segundo de los promedios de inicio y cierre. El cierre de una ventana es el inicio de la siguiente.
+    const minuteCache = new Map<number, SecondPrice[]>();
+    const seconds: SecondsFetcher = async (a, b) => {
+      const hit = minuteCache.get(a);
+      if (hit) return hit;
+      const r = await this.ctx.provider.getReferenceSeconds(req.asset, a, b);
+      if (minuteCache.size > 4) minuteCache.delete(minuteCache.keys().next().value!);
+      minuteCache.set(a, r);
+      return r;
+    };
+    let noTwap = 0;
     const markets: DatasetMarket[] = [];
     let i = 0;
     for (const s of starts) {
@@ -238,7 +283,11 @@ export class UpDownService {
       let histErr = false;
       for (const tok of [w.up_token_id, w.down_token_id]) {
         try {
-          series[tok] = normalizePriceHistory((await this.ctx.provider.getPriceHistoryRange(tok, w.start_sec - 600, w.end_sec, bucket)) as Raw).points;
+          const pts = normalizePriceHistory((await this.ctx.provider.getPriceHistoryRange(tok, w.start_sec - 600, w.end_sec, bucket)) as Raw).points;
+          // resolution_seconds = 0 ⇒ último tick y punto de LIQUIDACIÓN (0/1 = resultado), que puede llevar una hora
+          // anterior al cierre: se descartan para no filtrar el resultado. El resto es el precio al INICIO del bucket
+          // (comprobado contra la API real, ver docs/API_SOURCES.md) ⇒ observado y disponible en t.
+          series[tok] = pts.filter((p) => p.resolution_seconds > 0).map((p) => ({ ...p, resolution_seconds: 0 }));
         } catch {
           histErr = true;
         }
@@ -248,6 +297,13 @@ export class UpDownService {
       const openK = klines.find((k) => k.t === w.start_sec);
       const isSim = this.ctx.provider.source === 'fixture-simulado';
       const ptbSource = w.price_to_beat !== undefined ? (isSim ? 'simulado' : 'gamma-eventMetadata') : openK ? 'binance-proxy' : 'ausente';
+      let twap: TwapReference = {};
+      if (under.length) {
+        try {
+          twap = await loadTwapReference(this.ctx.provider, w, w.end_sec, seconds);
+        } catch { /* se declara abajo: la ventana queda sin promedio y el modelo la excluye */ }
+        if (twapSecondsOf(w) > 0 && twap.opening_average === undefined) noTwap++;
+      }
       const closedTime = (Array.isArray(ev.markets) ? (ev.markets as Raw[])[0]?.closedTime : undefined) as string | undefined;
       markets.push({
         market_id: w.market_id || slug,
@@ -263,7 +319,9 @@ export class UpDownService {
           interval: req.interval,
           price_to_beat: w.price_to_beat ?? openK?.open,
           price_to_beat_source: ptbSource,
-          twap_seconds: w.twap_lookback_seconds ?? 60,
+          twap_seconds: twapSecondsOf(w),
+          opening_average: twap.opening_average,
+          final_seconds: twap.final_seconds?.map((p) => ({ t: p.t, price: p.price, resolution_seconds: 1 })),
           final_price: w.final_price,
           underlying: under.length ? { source: isSim ? 'simulado' : 'binance', series: under } : undefined,
         },
@@ -282,6 +340,7 @@ export class UpDownService {
         `Up/Down ${req.asset.toUpperCase()} ${req.interval}: ${starts.length} ventanas pedidas, ${markets.length} incluidas.`,
         'Histórico de tokens: data-api /v2/prices-history (start/end, buckets de 60 s si la ventana es de los últimos 7 días; 300 s si es más antigua).',
         req.with_reference ? (refErr ? `Subyacente NO disponible: ${refErr}` : 'Subyacente: velas de 1 min (referencia, no fuente de resolución).') : 'Sin subyacente.',
+        ...(noTwap ? [`${noTwap} ventana(s) sin precios por segundo de la referencia: el modelo no las evalúa.`] : []),
         ...(skipped.length ? [`Omitidas: ${Object.entries(skipped.reduce<Record<string, number>>((a, s) => ({ ...a, [s.reason]: (a[s.reason] ?? 0) + 1 }), {})).map(([k, v]) => `${v} × ${k}`).join('; ')}.`] : []),
       ],
       markets,

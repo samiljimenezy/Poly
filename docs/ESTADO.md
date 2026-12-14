@@ -2,6 +2,21 @@
 
 **Última actualización:** 2026-12-13 (hora de Bolivia) · **Versión actual:** 0.6.0 (esquema SQLite v4, contrato 1.5.0, modelo `poly-updown-model-1.0.0`, motor `poly-backtest-1.3.0`)
 
+## Sin publicar (rama `fix/modelo-updown`) — corrección del modelo y del backtest
+
+Contrato 1.6.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`, esquema sin cambios. Motivos y medidas en `docs/DECISIONES.md` D25.
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| El modelo descuenta la diferencia Binance/Chainlink | ✅ | `tests/updownModel.test.ts`, `tests/updownTwap.test.ts` |
+| El último minuto incluye la parte ya fija del promedio de cierre | ✅ | caso a mano 45 s a 99,9 + 15 s a 100,1 ⇒ 99,95 |
+| Backtest sin precios atrasados ni punto de liquidación | ✅ | `tests/updown.test.ts`, `tests/updownTwap.test.ts` |
+| Marcador separado por versión del modelo | ✅ | `tests/updownTwap.test.ts` |
+| API real: ventanas en vivo BTC, ETH, SOL, XRP y dataset de 280 ventanas BTC 5m | ✅ | a 60 s: acierto 91,7 % (mercado 86,9 %), Brier 0,065 (mercado 0,084), N=252 |
+| Windows: `npm test` (102/102), typecheck y `tests/e2e/smoke.mjs` | ✅ | 2026-12-14 |
+
+Pendiente: los datasets Up/Down anteriores deben reconstruirse; medir más días y los demás pares antes de hablar de ventaja (en esa muestra el ROI simulado fue +30 %, −10 % y +1 % a 180, 120 y 60 s, con 74–79 operaciones: no concluyente).
+
 ## Novedades 0.6.0 — actualización manual desde archivo
 
 | Módulo | Estado | Evidencia |

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { effectiveSeconds, ewmaVolPerSqrtSec, normalCdf, predictFromSeries, predictUp, recommend } from '../src/analytics/updownModel';
+import { averageSeconds, effectiveSeconds, ewmaVolPerSqrtSec, normalCdf, predictFromSeries, predictUp, recommend } from '../src/analytics/updownModel';
 
 describe('modelo Up/Down', () => {
   it('Φ correcta en puntos conocidos', () => {
@@ -50,11 +50,49 @@ describe('modelo Up/Down', () => {
   it('predicción desde series sólo usa velas cerradas antes del instante', () => {
     const closed = Array.from({ length: 40 }, (_, i) => ({ t: 1000 + i * 60, price: 100 + (i % 2) * 0.05, resolution_seconds: 60 }));
     // Vela que empieza en 1000+39·60=3340 sólo está disponible en 3400.
-    const r = predictFromSeries({ price_to_beat: 100, closed, now_sec: 3399, end_sec: 3600 });
+    const r = predictFromSeries({ price_to_beat: 100, closed, now_sec: 3399, end_sec: 3600, twap_seconds: 0 });
     expect('error' in r).toBe(false);
     if (!('error' in r)) expect(r.price_time).toBe(3340);
-    const r2 = predictFromSeries({ price_to_beat: 100, closed: closed.slice(0, 5), now_sec: 3399, end_sec: 3600 });
+    const r2 = predictFromSeries({ price_to_beat: 100, closed: closed.slice(0, 5), now_sec: 3399, end_sec: 3600, twap_seconds: 0 });
     expect('error' in r2 && r2.error).toMatch(/insuficiente/);
+  });
+});
+
+describe('promedios de la referencia (modelo 1.1.0)', () => {
+  const closed = Array.from({ length: 60 }, (_, i) => ({ t: i * 60, price: 100 + (i % 2) * 0.02, resolution_seconds: 60 }));
+  const secs = (from: number, n: number, price: number) => Array.from({ length: n }, (_, i) => ({ t: from + i, price }));
+  const base = { closed, twap_seconds: 60, end_sec: 3900 };
+  const ok = (r: ReturnType<typeof predictFromSeries>) => { if ('error' in r) throw new Error(r.error); return r; };
+
+  it('la diferencia de base Binance/Chainlink no sesga: precio sin moverse ⇒ 50 %', () => {
+    // Chainlink fija 99,94 y Binance cotiza 6 pb por encima, pero no se ha movido desde el inicio.
+    const r = ok(predictFromSeries({ ...base, price_to_beat: 99.94, opening_average: 100, now_sec: 3700, now_price: 100 }));
+    expect(r.output.p_up).toBeCloseTo(0.5, 6);
+  });
+
+  it('sin promedio de inicio ⇒ error, no una predicción sesgada', () => {
+    expect(predictFromSeries({ ...base, price_to_beat: 100, now_sec: 3700, now_price: 100 })).toHaveProperty('error');
+  });
+
+  it('último minuto a mano: 45 s a 99,9 y precio actual 100,1 ⇒ cierre esperado 99,95 ⇒ BAJA', () => {
+    const r = ok(predictFromSeries({ ...base, price_to_beat: 100, opening_average: 100, now_sec: 3885, now_price: 100.1, final_seconds: secs(3840, 45, 99.9) }));
+    expect(r.output.expected_final).toBeCloseTo((99.9 * 45 + 100.1 * 15) / 60, 9);
+    expect(r.output.direction).toBe('down');
+  });
+
+  it('último minuto sin precios por segundo ⇒ error; los futuros se ignoran', () => {
+    const a = { ...base, price_to_beat: 100, opening_average: 100, now_sec: 3870, now_price: 100 };
+    expect(predictFromSeries(a)).toHaveProperty('error');
+    const x = ok(predictFromSeries({ ...a, final_seconds: secs(3840, 30, 100.01) }));
+    const y = ok(predictFromSeries({ ...a, final_seconds: [...secs(3840, 30, 100.01), ...secs(3870, 30, 50)] }));
+    expect(y.output).toEqual(x.output);
+  });
+
+  it('averageSeconds exige cobertura suficiente', () => {
+    expect(averageSeconds(secs(0, 60, 5), 0, 60)).toBe(5);
+    expect(averageSeconds(secs(0, 50, 5), 0, 60)).toBe(5);
+    expect(averageSeconds(secs(0, 40, 5), 0, 60)).toBeNull();
+    expect(averageSeconds([], 0, 60)).toBeNull();
   });
 });
 

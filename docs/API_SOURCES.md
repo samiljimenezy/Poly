@@ -28,6 +28,10 @@ Verificado el **2026-12-13** en la documentación oficial (`docs.polymarket.com`
 - Subyacente: **Binance** `GET https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1m&startTime&endTime&limit=1000` (espejo `data-api.binance.vision`). Es sólo una **referencia aproximada**; la resolución usa Chainlink. Si Binance no responde, la pantalla sigue funcionando sin referencia.
 - Comisión: categoría Crypto, tasa 0,07 según `trading/fees.md`; POLY usa la `feeSchedule` del propio mercado cuando la publica.
 
+- **Histórico de tokens, comprobado contra la API real (2026-12-14)**: la documentación sólo garantiza que el precio se observó dentro de `[timestamp, timestamp + resolution_seconds)`. En 1719 puntos de BTC 5m, el precio coincide con el del **inicio** del bucket (ajuste óptimo en 0 s, peor a ±1 s). `resolution_seconds = 0` marca el último tick y el punto de liquidación (resultado 0/1): nunca usarlos como precio.
+- **Binance por segundo**: `/api/v3/klines` con `interval=1s`, para reproducir los promedios de 60 s de inicio y cierre.
+- **Comisión observada (2026-12-14)**: `feeSchedule.rate` = 0,05 en BTC 5m/15m, no el 0,07 de la tabla general.
+
 ## Rutas usadas
 
 | Conector | Método y ruta | Parámetros usados | Caché |

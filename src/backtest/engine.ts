@@ -16,9 +16,14 @@ import { predictFromSeries, recommend, UPDOWN_MODEL_VERSION } from '../analytics
 import { calibration, type CalibrationReport } from '../domain/journal';
 import type { PricePoint } from '../shared/contracts';
 
-export const ENGINE_VERSION = 'poly-backtest-1.3.0';
+export const ENGINE_VERSION = 'poly-backtest-1.4.0';
 /** Segundos tras el inicio de ventana en que se considera publicado el price to beat (conservador). */
 export const PTB_AVAILABLE_AFTER_SECONDS = 10;
+/**
+ * Up/Down: antigüedad máxima (s) del precio del token en la decisión. En ventanas de minutos, comprar a un precio
+ * de hace 60 s inventa ganancias: si no hay precio del momento, la ventana se excluye.
+ */
+export const UPDOWN_MAX_PRICE_AGE_SECONDS = 5;
 
 export interface DatasetOutcome {
   token_id: string;
@@ -35,6 +40,10 @@ export interface UpDownReference {
   final_price?: number;
   /** Duración del TWAP de resolución (s). */
   twap_seconds?: number;
+  /** Promedio del subyacente en los twap_seconds previos al inicio: price to beat en la escala de la referencia. */
+  opening_average?: number;
+  /** Subyacente por segundo en el tramo final (disponible en t + 1). */
+  final_seconds?: PricePoint[];
   /** Subyacente (velas 1 min: t = inicio, price = cierre, disponible en t + 60). Aproximación, no fuente de resolución. */
   underlying?: { source: 'binance' | 'simulado'; series: PricePoint[] };
 }
@@ -226,6 +235,11 @@ export function describeDecision(d: DecisionRule): string {
   return `${d.seconds} s después del inicio de la ventana`;
 }
 
+const STALE_PRICE_REASON = `precio del mercado con más de ${UPDOWN_MAX_PRICE_AGE_SECONDS} s de antigüedad en la decisión`;
+
+/** Nivel a superar en la escala del subyacente: con TWAP, el promedio de inicio de la MISMA fuente; sin TWAP, el price to beat. */
+const comparableToBeat = (ref: UpDownReference) => ((ref.twap_seconds ?? 60) > 0 ? ref.opening_average : ref.price_to_beat);
+
 type View = { o: DatasetOutcome; v: PointInTimeSeries };
 interface ModelEval { market_id: string; p_up: number; market_p_up: number | null; outcome: number }
 interface PickCtx { m: DatasetMarket; decisionTs: number; underlying?: PointInTimeSeries; feeRate: number; slippage: number; evals?: ModelEval[] }
@@ -275,6 +289,10 @@ function simulate(ds: Dataset, st: Strategy, ctx: RunCtx) {
       return !l || decisionTs - availableAt(l) > st.universe.max_staleness_hours * 3600;
     });
     if (stale) { exclusions.push({ market_id: m.market_id, reason: 'último dato demasiado antiguo' }); continue; }
+    if (m.reference?.kind === 'updown' && views.some((x) => decisionTs - x.v.latest()!.t > UPDOWN_MAX_PRICE_AGE_SECONDS)) {
+      exclusions.push({ market_id: m.market_id, reason: STALE_PRICE_REASON });
+      continue;
+    }
     if (st.universe.exclude_extreme_prices && views.some((x) => { const p = x.v.latest()!.price; return p <= 0.02 || p >= 0.98; })) {
       exclusions.push({ market_id: m.market_id, reason: 'precio extremo (mercado prácticamente decidido)' });
       continue;
@@ -345,7 +363,7 @@ function defaultPick(sig: Signal, maxStaleHours: number): Pick {
       if (!c.underlying) return { exclude: 'sin serie del subyacente' };
       const u = c.underlying.latest();
       if (!u || c.decisionTs - availableAt(u) > maxStaleHours * 3600) return { exclude: 'subyacente sin dato reciente' };
-      const pred = predictFromSeries({ price_to_beat: ref.price_to_beat, closed: c.underlying.points(), now_sec: c.decisionTs, end_sec: Date.parse(c.m.close_at_utc) / 1000, twap_seconds: ref.twap_seconds ?? 60 });
+      const pred = predictFromSeries({ price_to_beat: ref.price_to_beat, closed: c.underlying.points(), now_sec: c.decisionTs, end_sec: Date.parse(c.m.close_at_utc) / 1000, twap_seconds: ref.twap_seconds ?? 60, opening_average: ref.opening_average, final_seconds: new PointInTimeSeries(ref.final_seconds ?? [], c.decisionTs).points() });
       if ('error' in pred) return { exclude: `modelo: ${pred.error}` };
       const upV = views.find((x) => isYes(x.o.label));
       const downV = views.find((x) => isNo(x.o.label));
@@ -369,7 +387,9 @@ function defaultPick(sig: Signal, maxStaleHours: number): Pick {
       const u = c.underlying.latest();
       if (!u || c.decisionTs - availableAt(u) > maxStaleHours * 3600) return { exclude: 'subyacente sin dato reciente' };
       if (availableAt(u) <= start) return { exclude: 'aún no hay velas del subyacente dentro de la ventana' };
-      const moveBps = (u.price / ref.price_to_beat - 1) * 10000;
+      const toBeat = comparableToBeat(ref);
+      if (toBeat === undefined) return { exclude: 'sin promedio de la referencia al inicio (reconstruye el dataset)' };
+      const moveBps = (u.price / toBeat - 1) * 10000;
       if (Math.abs(moveBps) < sig.min_move_bps) return 'no_signal';
       const upSide = moveBps > 0 ? sig.direction === 'follow' : sig.direction === 'fade';
       const x = selectOutcome(views, upSide ? 'YES' : 'NO');
@@ -479,7 +499,9 @@ export function runBacktest(ds: Dataset, st: Strategy): BacktestReport {
   if (total.n < 30) warnings.push(`Muestra pequeña (N=${total.n}): ningún resultado es concluyente.`);
   if (evl.length < 30) warnings.push(`Segmento de evaluación con N=${evl.length}: insuficiente para validar la estrategia.`);
   if (ds.source === 'fixture-simulado') warnings.push('Dataset SIMULADO: los resultados no dicen nada del mercado real.');
-  if (st.signal.kind === 'underlying_move' || st.signal.kind === 'model') warnings.push('El subyacente es una referencia (velas de 1 min de Binance o simuladas); la resolución oficial usa el TWAP de Chainlink: puede haber diferencias de base.');
+  if (st.signal.kind === 'underlying_move' || st.signal.kind === 'model') warnings.push('El subyacente es una referencia (velas de 1 min de Binance o simuladas); la resolución oficial usa el TWAP de Chainlink. Se descuenta la diferencia de base medida al inicio de cada ventana, no sus cambios posteriores.');
+  const staleN = byReason[STALE_PRICE_REASON] ?? 0;
+  if (staleN) warnings.push(`${staleN} ventana(s) excluidas por no tener precio del mercado en el instante de decisión. El histórico tiene un punto por minuto (cada 5 min en ventanas de más de 7 días): decide en múltiplos de 60 s y reconstruye los datasets creados antes del motor 1.4.0.`);
   const proxies = ds.markets.filter((x) => x.reference?.price_to_beat_source === 'binance-proxy').length;
   if (proxies) warnings.push(`${proxies} ventana(s) usan price to beat APROXIMADO (apertura Binance) porque la fuente no lo publicó.`);
   if (main.hidden > 0) warnings.push(`${main.hidden} punto(s) de precio posteriores a la decisión fueron ocultados a la señal (control anti-futuro).`);

@@ -1,12 +1,12 @@
 /**
- * Contratos de datos compartidos — versión 1.5.0 (ver docs/CONTRATOS.md).
+ * Contratos de datos compartidos — versión 1.6.0 (ver docs/CONTRATOS.md).
  * Reglas:
  *  - Fechas: ISO 8601 en UTC con sufijo Z (`*_utc`).
  *  - Importes y precios finales: string decimal (nunca float binario). Moneda: USDC.
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.5.0';
+export const CONTRACT_VERSION = '1.6.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -161,7 +161,7 @@ export interface PricePoint {
   /** Inicio del bucket (segundos epoch UTC). */
   t: number;
   price: number;
-  /** Duración del bucket; el dato se considera disponible en t + resolution_seconds. */
+  /** Duración del bucket; el dato se considera disponible en t + resolution_seconds (0 = observado en t). */
   resolution_seconds: number;
 }
 

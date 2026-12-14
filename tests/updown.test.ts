@@ -91,10 +91,10 @@ describe('Up/Down: backtest honesto', () => {
   const mk = (under: [number, number][], winner: 'Up' | 'Down', ptb = 100, ptbSource: 'gamma-eventMetadata' | 'binance-proxy' = 'gamma-eventMetadata'): DatasetMarket => ({
     market_id: '1', question: 'BTC Up/Down test', category: 'Crypto', start_at_utc: new Date(S * 1000).toISOString(), close_at_utc: new Date((S + 300) * 1000).toISOString(),
     resolved_at_utc: new Date((S + 320) * 1000).toISOString(), rules_captured_at_utc: new Date(S * 1000).toISOString(),
-    reference: { kind: 'updown', asset: 'btc', interval: '5m', price_to_beat: ptb, price_to_beat_source: ptbSource, underlying: { source: 'binance', series: under.map(([t, p]) => ({ t, price: p, resolution_seconds: 60 })) } },
+    reference: { kind: 'updown', asset: 'btc', interval: '5m', price_to_beat: ptb, price_to_beat_source: ptbSource, twap_seconds: 0, underlying: { source: 'binance', series: under.map(([t, p]) => ({ t, price: p, resolution_seconds: 60 })) } },
     outcomes: [
-      { token_id: 'U', label: 'Up', series: [0, 60, 120, 180].map((o) => ({ t: S - 60 + o, price: 0.5, resolution_seconds: 60 })) },
-      { token_id: 'D', label: 'Down', series: [0, 60, 120, 180].map((o) => ({ t: S - 60 + o, price: 0.5, resolution_seconds: 60 })) },
+      { token_id: 'U', label: 'Up', series: [0, 60, 120, 180].map((o) => ({ t: S + o, price: 0.5, resolution_seconds: 0 })) },
+      { token_id: 'D', label: 'Down', series: [0, 60, 120, 180].map((o) => ({ t: S + o, price: 0.5, resolution_seconds: 0 })) },
     ],
     resolution: { kind: 'token', winner_token_id: winner === 'Up' ? 'U' : 'D' },
   });
@@ -140,10 +140,10 @@ describe('backtest del modelo POLY', () => {
     return {
       market_id: 'm', question: 'q', category: 'Crypto', start_at_utc: new Date(S * 1000).toISOString(), close_at_utc: new Date((S + 300) * 1000).toISOString(),
       resolved_at_utc: new Date((S + 320) * 1000).toISOString(), rules_captured_at_utc: new Date(S * 1000).toISOString(),
-      reference: { kind: 'updown', asset: 'btc', interval: '5m', price_to_beat: 100 * (1 + 0.0004 * Math.sin(S / 60)), price_to_beat_source: 'gamma-eventMetadata', twap_seconds: 60, underlying: { source: 'binance', series: under } },
+      reference: { kind: 'updown', asset: 'btc', interval: '5m', price_to_beat: 100 * (1 + 0.0004 * Math.sin(S / 60)), price_to_beat_source: 'gamma-eventMetadata', twap_seconds: 60, opening_average: 100 * (1 + 0.0004 * Math.sin(S / 60)), underlying: { source: 'binance', series: under } },
       outcomes: [
-        { token_id: 'U', label: 'Up', series: [{ t: S + 60, price: 0.5, resolution_seconds: 60 }] },
-        { token_id: 'D', label: 'Down', series: [{ t: S + 60, price: 0.5, resolution_seconds: 60 }] },
+        { token_id: 'U', label: 'Up', series: [{ t: S + 180, price: 0.5, resolution_seconds: 0 }] },
+        { token_id: 'D', label: 'Down', series: [{ t: S + 180, price: 0.5, resolution_seconds: 0 }] },
       ],
       resolution: { kind: 'token', winner_token_id: 'U' },
     };
@@ -157,6 +157,36 @@ describe('backtest del modelo POLY', () => {
     const p = r.model_eval!.calibration.buckets.find((b) => b.n === 1)!.mean_forecast;
     expect(p).toBeLessThan(0.9);
     expect(r.coverage.hidden_future_points).toBeGreaterThan(0);
+  });
+
+  const run1 = (m: DatasetMarket, seconds = 120) => runBacktest({ name: 't', source: 'fixture-simulado', created_at_utc: '', notes: [], markets: [m] }, { ...DEFAULT_MODEL_STRATEGY, decision: { rule: 'seconds_before_close', seconds }, costs: { fee_rate: '0', slippage: '0' } });
+
+  it('precio del mercado atrasado ⇒ excluida con aviso (no inventa ganancias)', () => {
+    const old = flatThenJump(); // formato anterior al motor 1.4.0: observado en S+120, "disponible" en S+180
+    for (const o of old.outcomes) o.series = [{ t: S + 120, price: 0.5, resolution_seconds: 60 }];
+    const r = run1(old);
+    expect(r.trades).toHaveLength(0);
+    expect(r.exclusions[0]!.reason).toMatch(/antigüedad/);
+    expect(r.warnings.join(' ')).toMatch(/reconstruye/);
+    expect(run1(flatThenJump(), 90).exclusions[0]!.reason).toMatch(/antigüedad/); // 30 s de atraso
+  });
+
+  it('sin promedio de inicio ⇒ excluida en vez de predecir con sesgo', () => {
+    const m = flatThenJump();
+    delete m.reference!.opening_average;
+    expect(run1(m).exclusions[0]!.reason).toMatch(/promedio de la referencia/);
+  });
+
+  it('segundos finales posteriores a la decisión no cambian la predicción', () => {
+    const mk = (later: number) => {
+      const m = flatThenJump();
+      for (const o of m.outcomes) o.series = [{ t: S + 270, price: 0.5, resolution_seconds: 0 }];
+      m.reference!.underlying!.series = m.reference!.underlying!.series.map((p) => ({ ...p, price: p.t < S + 180 ? p.price : 100 }));
+      m.reference!.final_seconds = Array.from({ length: 60 }, (_, i) => ({ t: S + 240 + i, price: i < 30 ? 100.001 : later, resolution_seconds: 1 }));
+      return run1(m, 30).model_eval!.brier_model;
+    };
+    expect(mk(105)).not.toBeNull();
+    expect(mk(105)).toBe(mk(95));
   });
 
   it('dataset simulado: modelo ≈ mercado (sin ventaja inventada) y corrida reproducible', async () => {

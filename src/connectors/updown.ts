@@ -9,6 +9,7 @@
  */
 import { feeInfoOf, parseJsonArray, toIsoUtc, tokenIdsOf } from './normalize';
 import type { FeeInfo } from '../shared/contracts';
+import type { SecondPrice } from '../analytics/updownModel';
 import type { HttpClient } from './http';
 import { qs } from './http';
 
@@ -140,13 +141,13 @@ export interface Kline {
 }
 
 /** Velas de 1 minuto de Binance (API pública de mercado). Sólo referencia. */
-export async function fetchBinanceKlines(http: HttpClient, symbol: string, startSec: number, endSec: number): Promise<Kline[]> {
+export async function fetchBinanceKlines(http: HttpClient, symbol: string, startSec: number, endSec: number, interval: '1m' | '1s' = '1m'): Promise<Kline[]> {
   const out: Kline[] = [];
   let from = startSec * 1000;
   const endMs = endSec * 1000;
   let guard = 0;
   while (from < endMs && guard++ < 50) {
-    const query = qs({ symbol, interval: '1m', startTime: from, endTime: endMs, limit: 1000 });
+    const query = qs({ symbol, interval, startTime: from, endTime: endMs, limit: 1000 });
     let rows: unknown;
     try {
       rows = await http.getJson(`https://api.binance.com/api/v3/klines${query}`);
@@ -163,7 +164,13 @@ export async function fetchBinanceKlines(http: HttpClient, symbol: string, start
     }
     const last = out[out.length - 1];
     if (!last || rows.length < 1000) break;
-    from = (last.t + 60) * 1000;
+    from = (last.t + (interval === '1s' ? 1 : 60)) * 1000;
   }
   return out;
+}
+
+/** Cierres de 1 segundo de Binance en [startSec, endSec). Sólo segundos completos. */
+export async function fetchBinanceSeconds(http: HttpClient, symbol: string, startSec: number, endSec: number): Promise<SecondPrice[]> {
+  const ks = await fetchBinanceKlines(http, symbol, startSec, endSec, '1s');
+  return ks.filter((k) => k.t >= startSec && k.t < endSec).map((k) => ({ t: k.t, price: k.close }));
 }

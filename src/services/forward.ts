@@ -12,7 +12,8 @@ import { round5, walkAsks } from '../analytics/engine';
 import { calibration } from '../domain/journal';
 import { normalizeBook, applyBook } from '../connectors/normalize';
 import { normalizeUpDownEvent, UPDOWN_INTERVALS, updownSlug, windowStartFor, type UpDownAsset, type UpDownInterval } from '../connectors/updown';
-import { computePrediction } from './updown';
+import { UPDOWN_MODEL_VERSION } from '../analytics/updownModel';
+import { computePrediction, loadTwapReference } from './updown';
 import { PaperService } from './paper';
 import { nowIso, type ServiceContext } from './context';
 
@@ -154,8 +155,9 @@ export class ForwardTester {
     const up = applyBook({ outcome_token_id: w.up_token_id, outcome_label: 'Up', indicative_price: w.up_indicative }, bookUp);
     const down = applyBook({ outcome_token_id: w.down_token_id, outcome_label: 'Down', indicative_price: w.down_indicative }, bookDown);
     const klines = await this.ctx.provider.getReferenceKlines(asset, start - 3660, now);
+    const twap = await loadTwapReference(this.ctx.provider, w, now);
     const minEdge = Number(cfg.min_edge);
-    const p = computePrediction(w, up, down, klines, now, minEdge, source === 'fixture-simulado');
+    const p = computePrediction(w, up, down, klines, now, minEdge, source === 'fixture-simulado', twap);
     if (!p.ok || !p.output || !p.recommendation) throw new Error(`sin predicción para ${slug}: ${p.error}`);
 
     // Si se recomienda operar: simular la compra recorriendo el libro real del lado elegido.
@@ -291,10 +293,10 @@ export class ForwardTester {
     return this.ctx.db.all<PredictionRow>('SELECT * FROM updown_predictions WHERE source = ? ORDER BY window_end_utc DESC LIMIT ?', [this.ctx.provider.source, limit]);
   }
 
-  /** Marcador del forward test (sólo la fuente activa; nunca mezcla simulado con real). */
+  /** Marcador del forward test (sólo la fuente activa y el modelo actual; nunca mezcla simulado con real ni versiones del modelo). */
   stats(pair?: string) {
-    const params: (string | number)[] = [this.ctx.provider.source];
-    let where = "source = ? AND status = 'resuelta'";
+    const params: (string | number)[] = [this.ctx.provider.source, UPDOWN_MODEL_VERSION];
+    let where = "source = ? AND model_version = ? AND status = 'resuelta'";
     if (pair) {
       const [a, i] = pair.split(':');
       where += ' AND asset = ? AND interval = ?';
