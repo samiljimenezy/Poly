@@ -1,0 +1,16 @@
+POLY · Complemento «Modelos avanzados» (opcional)
+
+Qué es: un pequeño programa que carga un modelo YA ENTRENADO por Amazon (Chronos-3 mini, ~93 MB,
+licencia Apache 2.0) y le da a POLY una segunda opinión sobre los próximos minutos. Corre sólo en tu
+equipo (127.0.0.1); no envía tus datos a nadie y no opera.
+
+Cómo instalarlo (una sola vez):
+ 1. Instala Python 3.10 o más nuevo desde https://www.python.org/downloads/ (marca «Add python.exe to PATH»).
+ 2. Doble clic en instalar.bat (descarga PyTorch para CPU y la librería de Chronos: unos 300–500 MB).
+Cómo usarlo:
+ 3. Doble clic en %LOCALAPPDATA%\POLY-modelos\iniciar.bat y deja esa ventana abierta.
+    La primera vez descarga el modelo de Hugging Face.
+ 4. En POLY → Laboratorio → «Modelos avanzados» debe salir «conectado».
+
+POLY funciona igual sin el complemento. El Laboratorio y el marcador deciden con datos si este modelo
+aporta: si no mejora los pronósticos, queda apagado.

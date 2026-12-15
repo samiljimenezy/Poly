@@ -31,6 +31,8 @@ import { LabService } from './lab';
 import { SimulatedSignalSource, type LiquidationFeed, type SignalSource } from '../connectors/signals';
 import { SignalRecorder } from './recorder';
 import { ForecastService } from './forecast';
+import { PretrainedService } from './pretrained';
+import type { ExternalModelClient } from '../connectors/externalModel';
 
 export interface CoreOptions {
   db: Db;
@@ -51,6 +53,9 @@ export interface CoreOptions {
   signals?: SignalSource;
   /** Liquidaciones de futuros (socket público). */
   liquidations?: LiquidationFeed;
+  /** Complemento local de modelos preentrenados (opcional). */
+  externalModel?: ExternalModelClient;
+  externalFolder?: string;
 }
 
 export function createCore(o: CoreOptions) {
@@ -78,6 +83,8 @@ export function createCore(o: CoreOptions) {
   const recorder = new SignalRecorder(ctx, labStore, () => (ctx.provider.source === 'fixture-simulado' ? simSignals : o.signals ?? simSignals), o.feed, o.liquidations);
   const lab = new LabService(ctx, labStore, () => (ctx.provider.source === 'fixture-simulado' ? simHistory : realHistory), (d, t) => o.onProgress?.('lab', d, t), () => recorder.liveRows());
   const forecast = new ForecastService(ctx, lab, recorder, live);
+  const pretrained = new PretrainedService(ctx, o.externalModel ?? null, recorder, lab, o.externalFolder ?? null);
+  forecast.pretrained = pretrained;
   pilot.forecast = async (asset) => {
     const f = await forecast.now(asset);
     if (!f.ok) return null;
@@ -183,6 +190,9 @@ export function createCore(o: CoreOptions) {
     'forecast.now': (a) => forecast.now(a.asset),
     'forecast.score': () => forecast.score(),
     'forecast.retrain': async () => { await forecast.retrain(new Date(ctx.provider.nowSec() * 1000).toISOString().slice(0, 10)); return forecast.score(); },
+    'pretrained.status': () => pretrained.status(),
+    'pretrained.labTest': (a) => pretrained.labTest(a ?? {}),
+    'pretrained.evaluate': () => pretrained.evaluate(),
     'collector.status': () => recorder.status(),
     'collector.setConfig': (a) => { recorder.setConfig(a); return recorder.status(); },
     'paper.summary': () => paper.summary(),
@@ -234,7 +244,7 @@ export function createCore(o: CoreOptions) {
   };
 
   return {
-    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, recorder, forecast, paper, data, updates, status, handlers,
+    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, recorder, forecast, pretrained, paper, data, updates, status, handlers,
     /** Un paso del programador: marcador/medición y piloto de prueba en paralelo (cada uno con su propio cerrojo). */
     async tick() {
       forecast.tick();

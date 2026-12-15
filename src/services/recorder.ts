@@ -100,7 +100,9 @@ export class SignalRecorder {
   private lastRow: number | null = null;
   private cache: Cache;
   /** Pronóstico de POLY para guardarlo junto a la fila (lo pone el servicio de pronóstico en 0.13.0). */
-  forecaster: ((asset: SigAsset, start: number, t: number, row: { feature: FeatureRow; extra: LiveSignalExtra; market_p_up: number | null }) => number | null) | null = null;
+  forecaster: ((asset: SigAsset, start: number, t: number, row: { feature: FeatureRow; extra: LiveSignalExtra; market_p_up: number | null; p_pretrained: number | null }) => number | null) | null = null;
+  /** Opinión del modelo preentrenado (complemento local, 0.14.0). */
+  pretrained: ((asset: SigAsset, start: number, t: number, s: Series) => Promise<number | null>) | null = null;
 
   constructor(
     private ctx: ServiceContext,
@@ -285,11 +287,12 @@ export class SignalRecorder {
         if (!f) continue;
         const extra = await this.extras(a, t, f.price);
         const market = await this.marketPUp(a, start);
+        const pPre = this.pretrained && inp ? await this.pretrained(a, start, t, inp.spot).catch(() => null) : null;
         let pModel: number | null = null;
-        try { pModel = this.forecaster ? this.forecaster(a, start, t, { feature: f, extra, market_p_up: market }) : null; } catch { pModel = null; }
+        try { pModel = this.forecaster ? this.forecaster(a, start, t, { feature: f, extra, market_p_up: market, p_pretrained: pPre }) : null; } catch { pModel = null; }
         const row: LiveSignalRow = {
           asset: a, slug: updownSlug(a, '5m', start), start, left, t, p_base: f.p_base,
-          x: f.x.map((v) => (Number.isFinite(v) ? Math.round(v * 1e5) / 1e5 : null)), extra, market_p_up: market, p_model: pModel,
+          x: f.x.map((v) => (Number.isFinite(v) ? Math.round(v * 1e5) / 1e5 : null)), extra, market_p_up: market, p_model: pModel, p_pretrained: pPre,
           y: null, official: false, move_bps: null,
         };
         this.ctx.db.run('INSERT OR IGNORE INTO signal_pending(id, data_mode, asset, slug, window_start, seconds_left, created_at_utc, row) VALUES (?,?,?,?,?,?,?,?)', [

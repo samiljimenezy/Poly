@@ -63,6 +63,7 @@ Verificado el **2026-12-13** en la documentación oficial (`docs.polymarket.com`
 | Coinbase Exchange | `GET https://api.exchange.coinbase.com/products/{BTC-USD}/ticker` | último precio | — |
 | Forex Factory (no oficial) | `GET https://nfs.faireconomy.media/ff_calendar_thisweek.json` | calendario semanal; sólo USD impacto alto | 6 h |
 | RSS | CoinDesk `/arc/outboundfeeds/rss/`, Cointelegraph `/rss`, The Block `/rss.xml` | título y hora | 2 min |
+| Complemento local (opcional, 0.14.0) | `GET http://127.0.0.1:8765/salud`, `POST /pronostico` | sólo este equipo; el modelo se baja una vez de Hugging Face al iniciarlo | — |
 | Binance | `GET /api/v3/klines` | `symbol`, `interval=1m`, `startTime`, `endTime`, `limit=1000` (referencia) | 10 s |
 
 ## Semántica importante

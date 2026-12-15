@@ -238,3 +238,11 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - Piloto «pronóstico»: vigila desde el segundo 20 de la ventana hasta 10 s antes del cierre y compra en el primer momento con ventaja ≥ mínimo (doble con «modo noticia»); nunca durante un evento del calendario. Mismo precio real recorriendo el libro y mismo tope que «ventaja».
 - Marcador «POLY contra Polymarket»: aciertos y Brier de la opinión calibrada de POLY frente al precio medio de Up EN EL MISMO SEGUNDO, por momento; veredicto sólo con ≥ 1000 casos oficiales (verde: z ≥ 2 y compras simuladas que ganan con margen).
 - No hace falta migración: el modelo, su calibración y el peso viven en `models.params` y `settings`; los pronósticos por momento, en las filas en vivo (`p_model`).
+
+## D41 · Modelos preentrenados como complemento local opcional (2026-12-15, 0.14.0, contrato 1.16.0)
+- Fase 4. Chronos (Amazon, Apache 2.0) ya entrenado, sin entrenarlo (el megaprompt prohíbe entrenar modelos grandes). Por defecto `amazon/chronos-3-mini` (46 M parámetros, ~93 MB, pensado para CPU; publicado el 6-dic-2026 y, según sus autores, más preciso que Chronos-2); `--modelo amazon/chronos-2` como alternativa.
+- No cabe en el instalador (PyTorch): complemento aparte en `tools/poly-modelos` (incluido en el instalador como recurso): `instalar.bat` crea un entorno de Python con PyTorch CPU y `chronos-forecasting>=3.0`; `iniciar.bat` levanta un servidor SÓLO en 127.0.0.1:8765. Protocolo JSON propio (`/salud`, `/pronostico` con cuantiles del último paso). Modo `--falso` sin modelo para probar la conexión.
+- Este entorno no llega a Hugging Face: el modelo real NO se ha probado aquí; sí el protocolo, con el script real en modo `--falso` (prueba automática).
+- P(SUBE) = 1 − F(K) interpolando entre cuantiles del precio a 10 s de paso, hasta la mitad del promedio final; contexto: 1 h de precios cada 10 s.
+- Prueba con la historia: el Laboratorio guarda desde 0.14.0 el precio cada 10 s de cada día (`c10`); se compara con el modelo base en ventanas recientes (ninguno se entrenó con ellas). Historia procesada antes de 0.14.0 no sirve para esta prueba.
+- Entra en el pronóstico sólo si, con ≥ 300 filas en vivo, el apilado logístico «POLY + preentrenado» mejora a POLY solo en el 30 % más reciente con z ≥ 1,5. Si no, queda apagado. Se reevalúa cada día.

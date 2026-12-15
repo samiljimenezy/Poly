@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { CollectorConfig, CollectorStatus, LabAsset, LabCheckpointResult, LabRunSummary, LabStatus } from '../../shared/contracts';
+import type { CollectorConfig, CollectorStatus, LabAsset, LabCheckpointResult, LabRunSummary, LabStatus, PretrainedStatus } from '../../shared/contracts';
 import { call } from '../api';
 import { num, pct, utc } from '../format';
 import { Badge, Card, Empty, Field, Icon, Notice, PageHeader, Reliability, useToast } from '../ui';
@@ -128,6 +128,44 @@ function Collector() {
   );
 }
 
+function Pretrained() {
+  const toast = useToast();
+  const [st, setSt] = useState<PretrainedStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => { call<PretrainedStatus>('pretrained.status').then(setSt).catch(() => {}); };
+  useEffect(() => { load(); const t = setInterval(load, 10000); return () => clearInterval(t); }, []);
+  if (!st) return null;
+  const test = async () => {
+    setBusy(true);
+    try { await call('pretrained.labTest', { sample: 600 }); toast('Prueba con la historia lista.'); load(); } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const lt = st.lab_test;
+  const v = st.verdict;
+  return (
+    <Card title="Modelos avanzados (preentrenados)" sub="Chronos de Amazon, ya entrenado, como segunda opinión. Complemento opcional que corre sólo en tu equipo; POLY funciona igual sin él."
+      right={<Badge tone={st.state === 'conectado' ? 'pos' : st.state === 'error' ? 'neg' : undefined}>{st.state === 'conectado' ? `conectado · ${st.model}${st.fake ? ' (prueba)' : ''}` : st.state === 'error' ? 'error' : 'no conectado'}</Badge>}>
+      <div class="stack" style={{ gap: 10 }} data-testid="pretrained">
+        {st.state !== 'conectado' && (
+          <div class="small">
+            Para activarlo: instala Python, ejecuta <b>instalar.bat</b> de la carpeta del complemento (descarga unos 300–500 MB una vez) y luego <b>iniciar.bat</b>, dejando esa ventana abierta. {st.error ? <span class="neg">Último error: {st.error}</span> : null}
+          </div>
+        )}
+        <div class="row wrap" style={{ gap: 8 }}>
+          <button class="btn sm" onClick={() => call('pretrained.openFolder').catch((e) => toast((e as Error).message, true))}><Icon name="folder" />Abrir carpeta del complemento</button>
+          <button class="btn sm" disabled={busy || st.state !== 'conectado'} onClick={test}><Icon name="play" />Probar con la historia</button>
+        </div>
+        <div class="small"><b>¿Entra en el pronóstico?</b> <Badge tone={v.state === 'entra' ? 'pos' : v.state === 'apagado' ? 'neg' : undefined}>{v.state === 'entra' ? 'entra' : v.state === 'apagado' ? 'apagado' : 'sin datos'}</Badge> {v.text}</div>
+        <div class="tiny dim">{st.live_rows} de {st.needed} momentos en vivo con su opinión y resultado oficial. Se decide de nuevo cada día.</div>
+        {lt && (
+          <div class="small">
+            <b>Prueba con la historia ({lt.n} ventanas, {lt.model}):</b> aciertos base {pct(lt.base.accuracy, 1)} · preentrenado {pct(lt.pretrained.accuracy, 1)} · mejora z = {num(lt.gain_z, 1)}. {lt.text}
+          </div>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export function Lab() {
   const toast = useToast();
   const [st, setSt] = useState<LabStatus | null>(null);
@@ -185,6 +223,7 @@ export function Lab() {
       <PageHeader title="Laboratorio" sub="¿Algún modelo predice las ventanas de 5 min mejor que el actual? Se prueba con historia pública de Binance, siempre en días que el modelo no vio." />
       {error && <Notice tone="neg">{error}</Notice>}
       <Collector />
+      <Pretrained />
       {st?.data_mode === 'simulado' && <Notice tone="warn">Modo demostración: la historia es SIMULADA (no viene de Binance). Sirve para ver cómo funciona el Laboratorio, no dice nada del mercado real.</Notice>}
 
       <div class="grid" style={{ gridTemplateColumns: 'minmax(0, 1.1fr) minmax(300px, 1fr)', alignItems: 'start' }}>

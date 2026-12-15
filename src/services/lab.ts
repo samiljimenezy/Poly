@@ -12,7 +12,7 @@
  * Diferencia de fuente: Polymarket resuelve con Chainlink; aquí el resultado se reconstruye con Binance.
  * Coinciden casi siempre; las ventanas que cierran a menos de 1 pb se cuentan aparte («al filo»).
  */
-import { ALL_FEATURES, CHECKPOINTS, computeFeatures, FEATURE_LABEL, joinSeries, windowOutcome, WINDOW_SECONDS, type FeatureName, type Series } from '../analytics/features';
+import { ALL_FEATURES, CHECKPOINTS, computeFeatures, FEATURE_LABEL, joinSeries, priceAt, windowOutcome, WINDOW_SECONDS, type FeatureName, type Series } from '../analytics/features';
 import { brierGain, fitIsotonic, fitLogistic, predictLogistic, score, simulateTrades, type LogisticModel } from '../analytics/lab';
 import { dayOf, dayStartSec, type HistAsset, type HistorySource, type KlineDay } from '../connectors/binanceHistory';
 import type { LabCheckpointResult, LabConfig, LabJob, LabRunSummary, LabStatus, LabAsset, LiveSignalRow } from '../shared/contracts';
@@ -239,7 +239,15 @@ export class LabService {
         out.x.push(f.x.map(round));
       }
     }
+    const c10: number[] = [];
+    for (let k = 0; k < 8640; k++) { const p = priceAt(inp.spot, t0 + 10 * k); c10.push(p === null ? 0 : Math.round(p * 1e6) / 1e6); }
+    out.c10 = c10;
     return out;
+  }
+
+  /** Lee los días guardados (para la prueba de modelos preentrenados). */
+  storedDays(asset: LabAsset): LabDayRows[] {
+    return this.store.days(this.simulated, asset).map((d) => this.store.read(this.simulated, asset, d)).filter((r): r is LabDayRows => !!r);
   }
 
   /** Prueba hacia delante con lo guardado y deja activo el modelo entrenado con todo. */

@@ -21,6 +21,7 @@ import { nowIso, type ServiceContext } from './context';
 import type { LabService } from './lab';
 import type { LiveService } from './live';
 import type { SignalRecorder } from './recorder';
+import type { PretrainedService } from './pretrained';
 import { CRYPTO_FEE_RATE_DOCS } from './updown';
 
 const BLEND_KEY = 'forecast_blend';
@@ -47,10 +48,12 @@ export function normalInv(p: number): number {
 
 export class ForecastService {
   private retraining: Promise<void> | null = null;
+  /** Complemento de modelos preentrenados (0.14.0); sólo suma si su veredicto es «entra». */
+  pretrained: PretrainedService | null = null;
 
   constructor(private ctx: ServiceContext, private lab: LabService, private recorder: SignalRecorder, private live?: LiveService) {
     // Cada fila grabada en vivo guarda la opinión calibrada de POLY en ese instante (para el marcador).
-    recorder.forecaster = (asset, start, t, r) => this.predict(asset, start, t, r.feature, r.market_p_up, !!r.extra.calendar_event, !!r.extra.news_active).p_poly;
+    recorder.forecaster = (asset, start, t, r) => this.predict(asset, start, t, r.feature, r.market_p_up, !!r.extra.calendar_event, !!r.extra.news_active, null, null, r.p_pretrained).p_poly;
   }
 
   private get dataMode(): 'simulado' | 'real' { return this.ctx.provider.source === 'fixture-simulado' ? 'simulado' : 'real'; }
@@ -68,7 +71,7 @@ export class ForecastService {
   }
 
   /** Núcleo del pronóstico con las señales de un instante. */
-  predict(asset: SigAsset, start: number, t: number, f: FeatureRow, market: number | null, calendar: boolean, news: boolean, calendarTitle?: string | null, newsReason?: string | null): Forecast {
+  predict(asset: SigAsset, start: number, t: number, f: FeatureRow, market: number | null, calendar: boolean, news: boolean, calendarTitle?: string | null, newsReason?: string | null, pPre: number | null = null): Forecast {
     const left = start + WINDOW_SECONDS - t;
     const m = this.lab.activeModel();
     const missing: string[] = [];
@@ -88,6 +91,7 @@ export class ForecastService {
         reasons = contributions(lm, xs).slice(0, 4).map((c) => ({ label: FEATURE_LABEL[c.feature as FeatureName] ?? c.feature, pts: Math.round(c.value * slope * 10) / 10 }));
       }
     }
+    if (this.pretrained) pPoly = this.pretrained.combine(pPoly, pPre);
     if (calendar) pPoly = sigmoid(logit(pPoly) / CALENDAR_WIDEN);
     const b = this.blend(m?.id ?? null);
     const pFinal = market !== null ? blend(pPoly, market, b.w) : pPoly;
@@ -128,7 +132,8 @@ export class ForecastService {
     } catch { market = null; }
     const st = this.recorder.status();
     const cal = this.recorder.calendarActive(f.t);
-    return this.predict(asset, start, f.t, f, market, !!cal, this.recorder.newsActive(), cal?.title ?? null, st.news.reason);
+    const pPre = this.pretrained && inp && this.pretrained.verdict().state === 'entra' ? await this.pretrained.probUp(inp.spot, start, f.t) : null;
+    return this.predict(asset, start, f.t, f, market, !!cal, this.recorder.newsActive(), cal?.title ?? null, st.news.reason, pPre);
   }
 
   /** Marcador: POLY frente al precio de Polymarket en el mismo segundo (filas en vivo con resultado). */
@@ -200,6 +205,7 @@ export class ForecastService {
       this.ctx.log('info', `pronóstico: sin reentrenar hoy (${(e as Error).message})`);
     }
     this.fitBlend();
+    try { this.pretrained?.evaluate(); } catch (e) { this.ctx.log('info', `preentrenado: ${(e as Error).message}`); }
   }
 
   /** Espera el reentrenamiento en curso (pruebas). */

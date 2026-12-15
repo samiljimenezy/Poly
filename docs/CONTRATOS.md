@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.15.0
+# Contratos de datos — versión 1.16.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.15.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.16.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -285,3 +285,9 @@ JSON del historial: `{ format: 'poly-pilot-history', version: 1, app_version, so
 - `Forecast { ok, error?, data_mode, asset, slug, start, t, seconds_left, p_base, p_model, p_poly, p_market, weight_poly, weight_source: datos|por defecto, p_final, side, lead_pts, reasons: {label, pts}[], price, ref_price, expected_price, band, flags: {calendar, news, missing[]}, model }`.
 - `ForecastScore { data_mode, n, needed, poly, market, gain, gain_z, by_checkpoint[], sim: LabTradeSim, verdict, text, blend, last_retrain_utc }`.
 - `PilotConfig.strategy` añade `'pronostico'`. `StoredLabModel` añade `calibration` (isotónica por momento) y `live_rows`.
+
+## Modelos preentrenados (1.16.0)
+- `LiveSignalRow.p_pretrained?: number | null`. `LabDayRows.c10?: number[]` (8640 precios cada 10 s del día).
+- `PretrainedStatus { state: conectado|no-conectado|error, model, fake, url, last_ok_utc, error, live_rows, needed, verdict: { state: entra|apagado|sin-datos, text, weights, gain_z }, lab_test: PretrainedLabTest | null, folder }`.
+- `PretrainedLabTest { at_utc, model, n, seconds_left[], base, pretrained, gain, gain_z, text }`.
+- Complemento local: `GET /salud` → `{ok, modelo, dispositivo, falso}`; `POST /pronostico {series: number[][], pasos, niveles}` → `{niveles, cuantiles: number[][], modelo, segundos}`.

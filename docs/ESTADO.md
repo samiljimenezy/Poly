@@ -1,6 +1,16 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.13.0 (esquema SQLite v9, contrato 1.15.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.14.0 (esquema SQLite v9, contrato 1.16.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.14.0 — Fase 4 «Modelos preentrenados» (D41)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Complemento local opcional (Chronos-3 mini por defecto, Chronos-2 opcional), sólo 127.0.0.1, con instalador y arranque para Windows | ✅ protocolo probado con el script real en modo de prueba · ⏳ el modelo real no se pudo bajar aquí (Hugging Face bloqueado) | `tests/pretrained.test.ts` |
+| P(SUBE) desde los cuantiles del modelo; opinión guardada en cada fila en vivo | ✅ | `tests/pretrained.test.ts` |
+| Prueba inmediata con la historia (precio cada 10 s guardado por el Laboratorio desde 0.14.0) | ✅ con complemento simulado | `tests/pretrained.test.ts` |
+| Entra en el pronóstico sólo si mejora a POLY en vivo (z ≥ 1,5, ≥ 300 filas); si no, apagado | ✅ | `tests/pretrained.test.ts` |
+| Tarjeta «Modelos avanzados» en el Laboratorio | ✅ | E2E |
 
 ## Novedades 0.13.0 — Fase 3 «Pronóstico 5 min» (D40)
 

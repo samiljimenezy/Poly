@@ -22,6 +22,8 @@ export interface LabDayRows {
   y: number[];
   move: number[];
   x: (number | null)[][];
+  /** 0.14.0: precio cada 10 s del día (para probar modelos preentrenados con la historia). */
+  c10?: number[];
 }
 
 export class LabStore {

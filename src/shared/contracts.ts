@@ -6,7 +6,7 @@
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.15.0';
+export const CONTRACT_VERSION = '1.16.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -585,6 +585,8 @@ export interface LiveSignalRow {
   market_p_up: number | null;
   /** Pronóstico de POLY en ese instante (0.13.0+), si había modelo. */
   p_model: number | null;
+  /** Opinión del modelo preentrenado (complemento local, 0.14.0+), si estaba conectado. */
+  p_pretrained?: number | null;
   /** 1 = ganó SUBE. null mientras no se conozca. */
   y: 0 | 1 | null;
   /** true = resultado oficial de Polymarket; false = reconstruido con Binance (Polymarket no publicó a tiempo). */
@@ -657,4 +659,33 @@ export interface ForecastScore {
   text: string;
   blend: { weight_poly: number; source: 'datos' | 'por defecto'; rows: number };
   last_retrain_utc: string | null;
+}
+
+// ─────────────────────────── Modelos preentrenados (1.16.0) ───────────────────────────
+
+export interface PretrainedStatus {
+  state: 'conectado' | 'no-conectado' | 'error';
+  model: string | null;
+  fake: boolean;
+  url: string;
+  last_ok_utc: string | null;
+  error: string | null;
+  /** Filas en vivo con su opinión y resultado oficial. */
+  live_rows: number;
+  needed: number;
+  /** ¿Entra en el pronóstico? Lo deciden los datos en vivo (mejora fuera de muestra) o queda apagado. */
+  verdict: { state: 'entra' | 'apagado' | 'sin-datos'; text: string; weights: number[] | null; gain_z: number | null };
+  lab_test: PretrainedLabTest | null;
+  folder: string | null;
+}
+export interface PretrainedLabTest {
+  at_utc: string;
+  model: string;
+  n: number;
+  seconds_left: number[];
+  base: { accuracy: number; brier: number };
+  pretrained: { accuracy: number; brier: number };
+  gain: number;
+  gain_z: number;
+  text: string;
 }

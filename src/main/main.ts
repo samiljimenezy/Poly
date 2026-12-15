@@ -22,6 +22,7 @@ import { inspectInstaller, scanInstallers } from '../updates/localInstaller';
 import { RtdsPriceFeed } from '../connectors/rtds';
 import { ClobMarketFeed } from '../connectors/clobws';
 import { LiquidationFeed, PublicSignalSource } from '../connectors/signals';
+import { ExternalModelClient } from '../connectors/externalModel';
 import type { CollectorConfig } from '../shared/contracts';
 
 declare const __APP_VERSION__: string;
@@ -163,6 +164,15 @@ async function start() {
     marketFeed,
     labDir: path.join(dataDir, 'lab'),
     signals: new PublicSignalSource(signalHttp),
+    externalModel: new ExternalModelClient(async (url, init) => {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), init?.timeoutMs ?? 5000);
+      try {
+        const r = await fetch(url, { method: init?.method ?? 'GET', body: init?.body, headers: init?.body ? { 'content-type': 'application/json' } : undefined, signal: ctrl.signal });
+        return { status: r.status, json: await r.json().catch(() => null) };
+      } finally { clearTimeout(timer); }
+    }),
+    externalFolder: modelsFolder(),
     liquidations,
     historyFetch: process.env.POLY_SIMULATE_OFFLINE === '1'
       ? async () => { throw new TypeError('fetch failed (red desactivada para pruebas)'); }
@@ -310,6 +320,12 @@ async function handle(method: Method, a: any): Promise<unknown> { // eslint-disa
       setTimeout(() => app.quit(), 800);
       return { backup, launched: true, version: info.version };
     }
+    case 'pretrained.openFolder': {
+      const f = modelsFolder();
+      if (!fs.existsSync(f)) throw new Error('No se encontró la carpeta del complemento.');
+      await shell.openPath(f);
+      return f;
+    }
     case 'collector.setConfig': {
       c.recorder.setConfig(a);
       applyCollector(c.recorder.config());
@@ -364,6 +380,11 @@ async function handle(method: Method, a: any): Promise<unknown> { // eslint-disa
     default:
       return c.dispatch(method, a);
   }
+}
+
+/** Carpeta con el complemento «Modelos avanzados» (incluida en el instalador). */
+function modelsFolder() {
+  return app.isPackaged ? path.join(process.resourcesPath, 'poly-modelos') : path.resolve('tools', 'poly-modelos');
 }
 
 /** Modo recolector: bandeja junto al reloj, sin suspensión e inicio con Windows (según los ajustes). */
