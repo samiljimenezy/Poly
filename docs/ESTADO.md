@@ -7,6 +7,7 @@
 | Módulo | Estado | Evidencia |
 |---|---|---|
 | Pantalla «Veredicto»: 7 condiciones de la 1.0.0 con progreso, datos en vivo, Laboratorio, mejor piloto, recomendación aplicable, informe exportable | ✅ | `tests/verdict.test.ts`, E2E |
+| Pruebas 0.17.0 | ✅ | `npm test` 204/204, typecheck, E2E 46/46 (app real, modo demostración), prueba larga acelerada 8 min |
 | Conteo de errores graves por día | ✅ | `tests/verdict.test.ts` |
 | Condiciones de la 1.0.0 | ⏳ sólo se cumplen con semanas de POLY abierto en el PC del usuario; la pantalla lo mide sola | — |
 
@@ -30,7 +31,7 @@
 | Exportación completa (tablas nuevas) e importación; CSV de señales y de torneo | ✅ | `tests/storage.test.ts` |
 | Actualización desde una base real de 0.10.0 (v7 → v10), además de 0.1.0 y 0.7.0 | ✅ | `tests/storage.test.ts` |
 | Pantalla Up/Down ordenada; guía de usuario | ✅ | `docs/GUIA_USUARIO.md`, E2E |
-| Prueba larga | ✅ acelerada aquí (ver Entregas) · ⏳ 14 días en el PC del usuario | — |
+| Prueba larga | ✅ acelerada aquí: 8 min con piloto «pronóstico», recolector y torneo; memoria del proceso principal 9,9 → 9,4 MB, pantalla 9,5 → 9,5 MB, base 336 → 360 KB, 0 errores · ⏳ 14 días en el PC del usuario | `tests/e2e/soak.mjs` |
 
 ## Novedades 0.15.0 — Fase 5 «Torneo de pilotos» (D42)
 
@@ -323,8 +324,10 @@ Carpeta: `releases/<versión>/` dentro del proyecto. Instalación por usuario; r
 | 0.9.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `1ef29aab99423d565625830af7e06df3dca03c2bcfdff21e680cf71e77be5b5c` | 250,9 MB |
 | 0.9.1 | `releases/0.9.1/POLY-Setup-0.9.1.exe` | `70fdbc56bb29a2a1459586a1bddcf46827e88e27586dffe42684460b106bc066` | 121,6 MB |
 | 0.9.1 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `593ae9d7e0c6e5c277ab004f553be233c748d5b6260cb5f5e494a2db6ff0738f` | 250,9 MB |
-| **0.10.0** | `releases/0.10.0/POLY-Setup-0.10.0.exe` | `5b2cd80ab4abbebdc87dd88c7c97088b35cf476b23cb9eb5e53efb7424664b9f` | 121,6 MB |
-| **0.10.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `db75ee1073d3cd3440beb52f4db50fe736f80415845585f410d0245bdc9f6141` | 250,9 MB |
+| 0.10.0 | `releases/0.10.0/POLY-Setup-0.10.0.exe` | `5b2cd80ab4abbebdc87dd88c7c97088b35cf476b23cb9eb5e53efb7424664b9f` | 121,6 MB |
+| 0.10.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `db75ee1073d3cd3440beb52f4db50fe736f80415845585f410d0245bdc9f6141` | 250,9 MB |
+| **0.17.0** | `releases/0.17.0/POLY-Setup-0.17.0.exe` (incluye 0.11.0–0.16.0; las intermedias no se compilaron por separado) | `fd0dce075b7b50089e678c01d770aff8f83e7ea7155f4cac9942ec9b12e372a0` | 121,7 MB |
+| **0.17.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `35d5f6780fb95bdbe8bf294c8d6e64d71038cabd2f5a5b0490523dd1a2a00170` | 250,9 MB |
 
 - No se entrega paquete portable: `POLY.exe` necesita las DLL y `resources\app.asar` de su carpeta de instalación; no es un archivo único.
 - Los Setup no incluyen datos personales, bases de datos ni secretos (contenido: `app.asar` con `app/` compilado y `package.json`).
