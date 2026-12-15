@@ -42,7 +42,7 @@ async function setup(patch: Partial<AutoConfig> = {}) {
   const provider = new Scripted(clk);
   const db = await Db.open({ filePath: null });
   const core = createCore({ db, provider, appVersion: 'test', now: () => new Date(clk.t * 1000) });
-  core.forward.setConfig({ ...core.forward.config(), pairs: ['btc:5m'], ...patch });
+  core.forward.setConfig({ ...core.forward.config(), auto_trade: true, trade_mode: 'late', pairs: ['btc:5m'], ...patch }); // 0.8.0: el piloto antiguo viene apagado
   const at = async (secondsBeforeClose: number, window = 0) => { clk.t = END + window * 300 - secondsBeforeClose; return core.forward.tick(); };
   const note = () => (core.forward.activity(1) as unknown as { note: string }[])[0]!.note;
   return { core, db, provider, clk, at, note, positions: () => core.paper.positions({ limit: 100 }) };

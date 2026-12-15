@@ -1,7 +1,7 @@
 import { call } from '../api';
 import { ago, day, num, pct, price, usd, utc } from '../format';
 import type { Nav } from '../main';
-import { AccountCard } from './UpDown';
+import { AccountCard } from './Pilot';
 import { Badge, Card, Empty, ErrorBox, Gauge, Icon, Loading, Notice, PageHeader, SignTag, Spark, useAsync, Money } from '../ui';
 
 interface Summary {

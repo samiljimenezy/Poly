@@ -1,6 +1,48 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-14 · **Versión actual:** 0.7.0 (esquema SQLite v5, contrato 1.8.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.8.0 (esquema SQLite v6, contrato 1.9.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.8.0 — piloto de prueba Up/Down 5 min y cuenta que se entiende
+
+Base: código de `lenin/0.7.0` (ver D28). Contrato 1.9.0, esquema v6 (`pilot_decisions`). Decisiones en D28–D31.
+
+### Hecho
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Bloque del piloto: encender/apagar, moneda (BTC/ETH/SOL), sólo 5 min, % del saldo 1–100 (botones + deslizador + número), segundos antes del cierre 15–280 validados, cuenta atrás a la decisión y al cierre, estado comprensible | ✅ | `tests/pilot.test.ts`, E2E |
+| Intenta comprar en cada ventana el lado más probable aunque el análisis diga NO OPERAR; dirección (SUBE/BAJA) y recomendación (OPERAR/NO OPERAR) separadas | ✅ | `tests/pilot.test.ts`; E2E en vivo: «SUBE 93,3 % · NO OPERAR · Compró SUBE 2,50 USDC» |
+| Importe = % del saldo del momento, comisión incluida, ajustado al libro; compra parcial avisada; nunca supera el saldo | ✅ | casos 37 % de 10 USDC, 100 %, libro escaso |
+| Intentos sin compra con motivo: importe < 1 USDC, sin ofertas de venta, liquidez insuficiente, fallo de API (con reintento), ventana no publicada, datos tarde | ✅ | `tests/pilot.test.ts` |
+| Una decisión por ventana, también tras reiniciar; los cambios rigen desde la ventana indicada | ✅ | prueba con archivo SQLite reabierto |
+| Registro completo persistente (`pilot_decisions`) con historial, «Ver detalles de la decisión» y «Exportar historial» CSV/JSON | ✅ | `tests/pilot.test.ts`, E2E (CSV escrito) |
+| Liquidación sólo con resultado oficial; sin resolución ⇒ sigue abierta y se re-verifica (se elimina la devolución del coste a las 3 h); filas antiguas así cerradas se marcan y se corrigen | ✅ | `tests/pilot.test.ts` |
+| Cuenta: aportado, disponible, comprometido, valor estimado (bids reales), realizado, no realizado, total y % con aviso de estimación (decimal.js) | ✅ | `tests/pilot.test.ts`, E2E |
+| Up/Down simplificado; lo técnico en «Vista técnica» plegada | ✅ | E2E + capturas |
+| Actualización 0.7.0 (v5) → 0.8.0 (v6) con copia previa; el piloto antiguo queda apagado | ✅ | `tests/storage.test.ts` (base real creada con el código 0.7.0), `tests/e2e/upgrade.mjs` |
+
+### Pendiente
+
+- [ ] **Windows**: instalar `POLY-Setup-0.8.0.exe` encima de 0.6.0/0.7.0 y comprobar que la cuenta y el historial se conservan.
+- [ ] **API real**: dejar el piloto encendido varias ventanas con BTC y comprobar compra, «esperando resultado» y liquidación con el resultado oficial; revisar en `poly.log` los tiempos de respuesta en el instante de decisión.
+- [ ] Confirmar el mínimo real de Polymarket por compra (se usa 1 USDC, D29).
+- [ ] Siguiente etapa acordada: simplificar Mercados, Resumen, Detalle y Analizador.
+
+### Archivos modificados en 0.8.0
+
+Nuevos: `src/services/pilot.ts`, `src/renderer/screens/Pilot.tsx`, `tests/pilot.test.ts`, `tests/fixtures/db-app-0.7.0.sqlite`.
+Cambiados: `src/storage/migrations.ts` (v6), `src/shared/contracts.ts` (1.9.0), `src/services/paper.ts` (sin devolución a 3 h, re-verificación, `view()`, `openNoTx`), `src/services/forward.ts` (`evaluateWindow`, piloto antiguo apagado por defecto), `src/services/core.ts` (`pilot.*`, `paper.view`, `tick()`), `src/services/data.ts` (exporta `pilot_decisions`), `src/main/main.ts` (programador y `pilot.export`), `src/main/ipc-schemas.ts`, `src/renderer/screens/UpDown.tsx` (→ «Vista técnica»), `src/renderer/main.tsx`, `src/renderer/screens/Overview.tsx`, `src/renderer/styles.css` (la vista ya no se desplaza de lado), `tests/storage.test.ts`, `tests/lateMode.test.ts` y `tests/paper.test.ts` (encienden explícitamente el piloto antiguo), `tests/e2e/smoke.mjs`, `package.json` (0.8.0), docs.
+
+### Pruebas (2026-12-15)
+
+- `npm run typecheck` → sin errores. `npm test` → **145/145** (16 archivos; 20 nuevas del piloto, 1 de actualización 0.7.0 → 0.8.0).
+- `tests/e2e/smoke.mjs` (app Electron real, Linux + Xvfb, datos simulados) → **35/35 OK**: capital 10 USDC, ETH, 25 %, segundos fuera de rango rechazados, el piloto decide solo y lo registra, operación actual, dinero comprometido, detalles de la decisión, exportar CSV, vista técnica completa y el resto de pantallas.
+- `tests/e2e/upgrade.mjs` con base 0.1.0 (copia `antes-de-migrar-v1-a-v6`) y con base 0.7.0 (copia `antes-de-migrar-v5-a-v6`): Ajustes muestra POLY 0.8.0 · v6 · contrato 1.9.0.
+- No probado aquí: Windows real y API real de Polymarket (este entorno no llega a la API; la lógica se probó con proveedores guionizados y el simulador).
+
+### Cómo ejecutar
+
+Instalar `releases/0.8.0/POLY-Setup-0.8.0.exe` (conserva los datos de versiones anteriores). Desarrollo: `npm ci --legacy-peer-deps && npm start` (`npm run start:demo` para datos simulados). Pruebas: `npm run typecheck && npm test`; E2E: `npm run build && node tests/e2e/smoke.mjs ./capturas`.
 
 ## Novedades 0.7.0 (rama `lenin/0.7.0`) — modelo corregido, piloto de último minuto y medición
 
@@ -131,10 +173,12 @@ Carpeta: `releases/<versión>/` dentro del proyecto. Instalación por usuario; r
 | 0.4.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `df5aa2bc0b47d3c74326ec4fc9d38b9a128f01b0a73cd0c54aeee0f49c5f0fb7` | 250,9 MB |
 | 0.5.0 | `releases/0.5.0/POLY-Setup-0.5.0.exe` | `4a4309263daba5dcde8b70ce65270683639ccd6b8af021ecd99bd6927709c5ed` | 121,6 MB |
 | 0.5.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `77c9aac3990f61093276c9ed8166c1ad7f42f5722b56e185752f210dda259d98` | 250,9 MB |
-| **0.7.0** | `POLY-Setup-0.7.0.exe` (GitHub Releases, `v0.7.0`) | `873b9feaf29c4ffd5837f95ba1d358e9cf3b366ef1536d7784336b451393484e` | 122,5 MB |
-| **0.7.0** | `POLY.exe` instalado | `f3c950b72710d7b36c2460db44c3954b9b1e1280df8bb5dc32530696d3928959` | 250,9 MB |
-| **0.6.0** | `releases/0.6.0/POLY-Setup-0.6.0.exe` | `9ec809b08e78cb6133ee273243096eb2547368e480fd0e2ece3f49a908d08ddd` | 121,6 MB |
-| **0.6.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `29db21d3d8818107456c6f4e97ec7e5c3b655b9ba6a475b3ad05a14a05ba9923` | 250,9 MB |
+| 0.7.0 | `POLY-Setup-0.7.0.exe` (GitHub Releases, `v0.7.0`) | `873b9feaf29c4ffd5837f95ba1d358e9cf3b366ef1536d7784336b451393484e` | 122,5 MB |
+| 0.7.0 | `POLY.exe` instalado | `f3c950b72710d7b36c2460db44c3954b9b1e1280df8bb5dc32530696d3928959` | 250,9 MB |
+| 0.6.0 | `releases/0.6.0/POLY-Setup-0.6.0.exe` | `9ec809b08e78cb6133ee273243096eb2547368e480fd0e2ece3f49a908d08ddd` | 121,6 MB |
+| 0.6.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `29db21d3d8818107456c6f4e97ec7e5c3b655b9ba6a475b3ad05a14a05ba9923` | 250,9 MB |
+| **0.8.0** | `releases/0.8.0/POLY-Setup-0.8.0.exe` | `e77b71b1c2d767ec35413e30296f1dd3a5a579528fb97a06de0ad03ebeaae797` | 121,6 MB |
+| **0.8.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `4fc3f48d037b31aa57fdc930f5025238fba22fe1165c749b3f20e9b7b3b6ee53` | 250,9 MB |
 
 - No se entrega paquete portable: `POLY.exe` necesita las DLL y `resources\app.asar` de su carpeta de instalación; no es un archivo único.
 - Los Setup no incluyen datos personales, bases de datos ni secretos (contenido: `app.asar` con `app/` compilado y `package.json`).

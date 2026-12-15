@@ -1,12 +1,12 @@
 /**
- * Contratos de datos compartidos — versión 1.7.0 (ver docs/CONTRATOS.md).
+ * Contratos de datos compartidos — versión 1.9.0 (ver docs/CONTRATOS.md).
  * Reglas:
  *  - Fechas: ISO 8601 en UTC con sufijo Z (`*_utc`).
  *  - Importes y precios finales: string decimal (nunca float binario). Moneda: USDC.
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.8.0';
+export const CONTRACT_VERSION = '1.9.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -287,4 +287,108 @@ export interface AppInfo {
   demo_mode: boolean;
   electron: string;
   platform: string;
+}
+
+// ─── Piloto de prueba Up/Down 5 min (1.9.0) ──────────────────────────────────
+
+export type PilotAsset = 'btc' | 'eth' | 'sol';
+
+/** Configuración del piloto de prueba: una moneda, sólo ventanas de 5 minutos, dinero ficticio. */
+export interface PilotConfig {
+  enabled: boolean;
+  asset: PilotAsset;
+  /** % entero (1–100) del saldo disponible que se intenta usar en cada compra, comisión incluida. */
+  percent: number;
+  /** Segundos antes del cierre en que se decide y se compra (PILOT_MIN_SECONDS–PILOT_MAX_SECONDS). */
+  decision_seconds: number;
+  /** Inicio (UTC) de la primera ventana en la que rige esta configuración. */
+  effective_from_utc: IsoUtc;
+  updated_at_utc: IsoUtc;
+}
+
+export type PilotStatusCode = 'sin_compra' | 'abierta' | 'ganada' | 'perdida' | 'vendida' | 'sin_resolucion';
+
+/** Una decisión del piloto (una por ventana y fuente). Importes en string decimal; ausente = null, nunca 0. */
+export interface PilotDecision {
+  id: string;
+  source: string;
+  data_mode: 'simulado' | 'real';
+  asset: PilotAsset;
+  interval: '5m';
+  window_seconds: number;
+  slug: string;
+  market_id: string | null;
+  window_start_utc: IsoUtc;
+  window_end_utc: IsoUtc;
+  scheduled_decision_utc: IsoUtc;
+  decided_at_utc: IsoUtc;
+  seconds_before_close: number;
+  /** JSON de la PilotConfig vigente en la decisión. */
+  config: string;
+  balance_before: DecimalString | null;
+  percent: number;
+  /** Presupuesto = saldo × % (comisión incluida). */
+  requested_amount: DecimalString | null;
+  /** Coste real total (participaciones + comisión). */
+  used_amount: DecimalString | null;
+  stake_filled: DecimalString | null;
+  fee: DecimalString | null;
+  fee_rate: DecimalString | null;
+  shares: DecimalString | null;
+  avg_price: DecimalString | null;
+  best_ask: DecimalString | null;
+  /** JSON [{price,size}] de los niveles del libro (asks) del lado elegido, hasta 10. */
+  book_levels: string | null;
+  p_up: number | null;
+  p_down: number | null;
+  side: 'Up' | 'Down' | null;
+  side_reason: string;
+  analyzer_action: 'up' | 'down' | 'none' | null;
+  analyzer_reason: string | null;
+  analyzer_ev: number | null;
+  market_p_up: number | null;
+  price_to_beat: number | null;
+  price_used: number | null;
+  ptb_source: string | null;
+  model_version: string | null;
+  position_id: string | null;
+  status: PilotStatusCode;
+  /** Explicación en lenguaje sencillo (por qué compró o por qué no). */
+  reason: string;
+  error: string | null;
+  winner: 'Up' | 'Down' | null;
+  payout: DecimalString | null;
+  pnl: DecimalString | null;
+  resolved_at_utc: IsoUtc | null;
+  last_check_utc: IsoUtc | null;
+  check_count: number;
+}
+
+/** Cuenta ficticia desglosada. `null` = no se puede valorar con datos actuales (nunca 0 inventado). */
+export interface AccountView {
+  source: string;
+  data_mode: 'simulado' | 'real';
+  since_utc: IsoUtc;
+  contributed: DecimalString;
+  available: DecimalString;
+  committed: DecimalString;
+  open_positions: number;
+  /** Valor de venta estimado (bids actuales, comisión descontada) de las posiciones que sí se pueden valorar. */
+  estimated_value: DecimalString | null;
+  valued_positions: number;
+  unvalued_positions: number;
+  unvalued_cost: DecimalString;
+  realized_pnl: DecimalString;
+  unrealized_pnl: DecimalString | null;
+  /** Realizado + no realizado (sólo de lo valorable). */
+  total_pnl: DecimalString;
+  total_return: DecimalString | null;
+  /** true si el total incluye una estimación o si quedan posiciones sin valorar. */
+  includes_estimate: boolean;
+  closed: number;
+  wins: number;
+  losses: number;
+  /** Posiciones antiguas (≤0.7.0) cerradas por supuesto «coste devuelto tras 3 h»: no son resultados reales. */
+  legacy_assumed: number;
+  valued_at_utc: IsoUtc;
 }

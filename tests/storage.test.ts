@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import { Db, MigrationError } from '../src/storage/db';
 import { MIGRATIONS } from '../src/storage/migrations';
@@ -86,5 +87,43 @@ describe('actualización real 0.1.0 → 0.1.1', () => {
     const again = await Db.open({ filePath: file, migrations: MIGRATIONS });
     expect(again.lastBackupPath).toBeUndefined();
     expect(again.schemaVersion()).toBe(MIGRATIONS[MIGRATIONS.length - 1]!.version);
+  });
+});
+
+describe('actualización real 0.7.0 (esquema v5) → 0.8.0 (v6)', () => {
+  it('migra con copia previa, conserva cuenta, posiciones, predicciones y medición, y el piloto nuevo arranca apagado', async () => {
+    const dir = tmp();
+    const file = path.join(dir, 'poly.sqlite');
+    fs.copyFileSync(path.join(__dirname, 'fixtures', 'db-app-0.7.0.sqlite'), file);
+    const tables = ['paper_accounts', 'paper_ledger', 'paper_positions', 'updown_predictions', 'measure_runs', 'settings'];
+    const v5 = await Db.open({ filePath: file, migrations: MIGRATIONS.filter((m) => m.version <= 5) });
+    expect(v5.schemaVersion()).toBe(5);
+    const before = Object.fromEntries(tables.map((t) => [t, Number(v5.get<{ n: number }>(`SELECT COUNT(*) n FROM ${t}`)!.n)]));
+    const balance = v5.get<{ balance: string }>('SELECT balance FROM paper_accounts')!.balance;
+    expect(before.paper_positions).toBe(2);
+    v5.raw.close();
+
+    const db = await Db.open({ filePath: file, migrations: MIGRATIONS, appVersion: '0.8.0' });
+    expect(db.schemaVersion()).toBe(6);
+    expect(db.migratedFrom).toBe(5);
+    expect(path.basename(db.lastBackupPath!)).toMatch(/antes-de-migrar-v5-a-v6/);
+    const after = Object.fromEntries(tables.map((t) => [t, Number(db.get<{ n: number }>(`SELECT COUNT(*) n FROM ${t}`)!.n)]));
+    expect(after).toEqual(before);
+    expect(db.get<{ balance: string }>('SELECT balance FROM paper_accounts')!.balance).toBe(balance);
+    expect(Number(db.get<{ n: number }>('SELECT COUNT(*) n FROM pilot_decisions')!.n)).toBe(0);
+
+    // El núcleo 0.8.0 sobre esa base: el piloto antiguo (que estaba encendido) queda apagado, el nuevo empieza apagado,
+    // y la cuenta muestra la fila antigua «coste devuelto por supuesto» como tal.
+    const { FixtureProvider } = await import('../src/connectors/fixtures');
+    const { createCore } = await import('../src/services/core');
+    const T0 = 1797163200;
+    const core = createCore({ db, provider: new FixtureProvider(() => T0 + 250), appVersion: '0.8.0', now: () => new Date((T0 + 250) * 1000) });
+    expect(core.forward.config().auto_trade).toBe(false);
+    expect(core.pilot.config().enabled).toBe(false);
+    const v = await core.paper.view();
+    expect(v.legacy_assumed).toBe(1);
+    expect(v.open_positions).toBe(1);
+    expect(v.available).toBe(new Decimal(balance).toFixed(2));
+    db.close();
   });
 });

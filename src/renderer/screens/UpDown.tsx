@@ -20,7 +20,8 @@ const hhmm = (sec: number) => new Date(sec * 1000).toISOString().slice(11, 16);
 const fmtRef = (v: number | undefined, asset: Asset) => (v === undefined ? '—' : `$${num(v, asset === 'xrp' ? 4 : 2)}`);
 const bps = (v: number | undefined) => (v === undefined ? '—' : `${v > 0 ? '+' : v < 0 ? '−' : ''}${num(Math.abs(v), 1)} pb`);
 
-export function UpDown({ nav }: { nav: Nav }) {
+/** Vista técnica (≤0.7.0): mercado en vivo, predicción detallada, compra manual, marcador y gráficos. Se muestra plegada bajo el piloto. */
+export function UpDownTechnical({ nav }: { nav: Nav }) {
   const [asset, setAsset] = useState<Asset>('btc');
   const [interval, setInterval_] = useState<Interval>('15m');
   const [auto, setAuto] = useState(true);
@@ -83,9 +84,10 @@ export function UpDown({ nav }: { nav: Nav }) {
   }, [Math.floor(nowSec / 3)]);
 
   const header = (
-    <PageHeader title="Up/Down" sub="Ventanas cripto de 5 y 15 minutos: Up si el precio final ≥ price to beat (TWAP de Chainlink). Sólo análisis, sin órdenes reales.">
+    <div class="row between wrap mb">
+      <div class="small muted">Ventanas cripto de 5 y 15 minutos: Up si el precio final ≥ price to beat (TWAP de Chainlink). Sólo análisis, sin órdenes reales.</div>
       {data && <DataStamp source={data.source} captured={data.captured_at_utc} />}
-    </PageHeader>
+    </div>
   );
   const controls = (
     <div class="row wrap between mb">
@@ -114,13 +116,11 @@ export function UpDown({ nav }: { nav: Nav }) {
       {header}
       {controls}
       {error && <div class="mb"><Notice tone="neg" icon="offline"><b>Última actualización fallida:</b> {error}. Se muestran los datos anteriores.</Notice></div>}
-      <Autopilot nowSec={nowSec} />
 
       <div class="grid" style={{ gridTemplateColumns: 'minmax(0, 2.2fr) minmax(300px, 1fr)', alignItems: 'start' }}>
         <div class="stack">
           {cur && <PredictionCard p={cur.prediction} remaining={remaining} asset={asset} />}
           {cur && <TradeBox asset={asset} interval={interval} cur={cur} remaining={remaining} onDone={load} />}
-          <ActivityFeed />
           {!cur ? (
             <Card><Empty icon="markets" title="Ventana actual no encontrada">La fuente no ha publicado el mercado {data.asset_label} {interval} de esta ventana (slug {`${asset}-updown-${interval}-…`}). Prueba otro activo o intervalo.</Empty></Card>
           ) : (
@@ -204,7 +204,6 @@ export function UpDown({ nav }: { nav: Nav }) {
         </div>
 
         <div class="stack">
-          <AccountCard />
           <Card title="Siguiente ventana">
             {data.next ? (
               <div class="row between">
@@ -421,83 +420,6 @@ interface PaperSummary {
   curve: { t: string; pnl: number }[];
 }
 
-function usePaperSummary() {
-  const [s, setS] = useState<PaperSummary | null>(null);
-  const load = () => call<PaperSummary>('paper.summary').then(setS).catch(() => {});
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 5000);
-    const off = window.poly.onProgress((p) => p.task === 'forward' && load());
-    const on = () => load();
-    window.addEventListener('poly:paper', on);
-    return () => { clearInterval(t); off(); window.removeEventListener('poly:paper', on); };
-  }, []);
-  return s;
-}
-
-export function AccountCard() {
-  const toast = useToast();
-  const s = usePaperSummary();
-  const [modal, setModal] = useState<null | 'deposit' | 'withdraw' | 'reset'>(null);
-  const [amount, setAmount] = useState('');
-  if (!s) return <Card title="Cuenta ficticia"><Loading rows={3} /></Card>;
-  const pnl = Number(s.total_pnl);
-  const run = async () => {
-    try {
-      await call(`paper.${modal}`, { amount });
-      toast(modal === 'deposit' ? 'Fondos ficticios añadidos' : modal === 'withdraw' ? 'Fondos ficticios retirados' : 'Cuenta reiniciada');
-      setModal(null);
-      setAmount('');
-      window.dispatchEvent(new Event('poly:paper'));
-    } catch (e) {
-      toast((e as Error).message, true);
-    }
-  };
-  return (
-    <Card title="Cuenta ficticia" sub="dinero de práctica" right={<Badge tone="warn">no es dinero real</Badge>}>
-      <div class="stack" style={{ gap: 10 }}>
-        <div class="row between" style={{ alignItems: 'flex-end' }}>
-          <div>
-            <div class="tiny dim">Aportaste</div>
-            <div style={{ fontSize: 16, fontWeight: 600 }}>{usd2(s.base)}</div>
-          </div>
-          <div style={{ fontSize: 20 }} class="dim">→</div>
-          <div style={{ textAlign: 'right' }}>
-            <div class="tiny dim">Ahora tienes</div>
-            <Flash k={s.equity}><div class="balance">{Number(s.equity).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} <small class="dim" style={{ fontSize: 14 }}>USDC</small></div></Flash>
-          </div>
-        </div>
-        <div class={`outcome-card ${pnl > 0 ? 'pos' : pnl < 0 ? 'neg' : ''}`} style={{ gap: 2, alignItems: 'center', textAlign: 'center' }}>
-          <span class="tiny dim">Ganancia sobre tu aporte</span>
-          <Flash k={s.total_pnl}><b style={{ fontSize: 26 }} class={pnl > 0 ? 'pos' : pnl < 0 ? 'neg' : ''}>{signed(s.total_pnl)} USDC · {s.total_return === null ? '—' : `${s.total_return > 0 ? '+' : ''}${(s.total_return * 100).toFixed(2).replace('.', ',')} %`}</b></Flash>
-        </div>
-        <div class="grid g2" style={{ gap: 8 }}>
-          <div class="outcome-card" style={{ gap: 2 }}><span class="tiny dim">Saldo disponible</span><b style={{ fontSize: 18 }}>{usd2(s.balance)}</b><span class="tiny dim">{s.open_positions} abierta(s) · {usd2(s.open_cost)} invertidos</span></div>
-          <div class="outcome-card" style={{ gap: 2 }}><span class="tiny dim">Ganancia ya cobrada</span><b style={{ fontSize: 18 }} class={Number(s.realized_pnl) > 0 ? 'pos' : Number(s.realized_pnl) < 0 ? 'neg' : ''}>{signed(s.realized_pnl)}</b><span class="tiny dim">de operaciones cerradas</span></div>
-          <div class="outcome-card" style={{ gap: 2 }}><span class="tiny dim">Operaciones cerradas</span><b style={{ fontSize: 18 }}>{s.closed}</b><span class="tiny dim">acierto {s.win_rate === null ? '—' : `${Math.round(s.win_rate * 100)} %`} · DD {s.max_drawdown}</span></div>
-          <div class="outcome-card" style={{ gap: 2 }}><span class="tiny dim">POLY vs tú</span><b style={{ fontSize: 14 }}><span class={Number(s.poly.pnl) >= 0 ? 'pos' : 'neg'}>POLY {signed(s.poly.pnl)}</span></b><span class="tiny"><span class={Number(s.manual.pnl) >= 0 ? 'pos' : 'neg'}>Manual {signed(s.manual.pnl)}</span> <span class="dim">(N={s.poly.n}/{s.manual.n})</span></span></div>
-        </div>
-        {s.curve.length > 1 && <Spark values={[0, ...s.curve.map((c) => c.pnl)]} height={46} />}
-        <div class="row wrap">
-          <button class="btn sm" onClick={() => { setModal('deposit'); setAmount('100'); }}><Icon name="plus" />Añadir</button>
-          <button class="btn sm" onClick={() => { setModal('withdraw'); setAmount(''); }}>Retirar</button>
-          <button class="btn sm ghost" onClick={() => { setModal('reset'); setAmount('1000'); }}>Reiniciar</button>
-        </div>
-      </div>
-      {modal && (
-        <Modal title={modal === 'deposit' ? 'Añadir dinero ficticio' : modal === 'withdraw' ? 'Retirar dinero ficticio' : 'Reiniciar cuenta ficticia'} onClose={() => setModal(null)}>
-          <div class="stack">
-            <Field label="Importe (USDC ficticios)" hint={modal === 'reset' ? 'El saldo pasa a ser este importe y las estadísticas empiezan de cero. El historial anterior se conserva.' : `Saldo actual: ${usd2(s.balance)}`}>
-              <input class="input" value={amount} autoFocus onInput={(e) => setAmount((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === 'Enter' && run()} />
-            </Field>
-            <div class="row"><button class="btn" onClick={() => setModal(null)}>Cancelar</button><button class="btn primary" onClick={run}>Confirmar</button></div>
-          </div>
-        </Modal>
-      )}
-    </Card>
-  );
-}
-
 type Mark = PaperPosition & { mark_bid: string | null; mark_value: string | null; unrealized_pnl: string | null };
 
 function TradeBox({ asset, interval, cur, remaining, onDone }: { asset: Asset; interval: Interval; cur: NonNullable<UpDownLive['current']>; remaining: number; onDone: () => void }) {
@@ -593,154 +515,3 @@ function TradeBox({ asset, interval, cur, remaining, onDone }: { asset: Asset; i
   );
 }
 
-type AutoCfg = AutoConfig;
-const MODE_HINT: Record<AutoCfg['trade_mode'], string> = {
-  late: 'Vigila el tramo final y compra una sola vez, si la probabilidad y la ventaja tras comisión llegan al mínimo.',
-  edge: 'Decide una vez: sólo compra si la ventaja tras comisión ≥ mínimo.',
-  direction: 'Compra casi cada ventana el lado más probable. Más operaciones, la comisión pesa: mide si gana.',
-};
-const modeText = (c: AutoCfg) =>
-  c.trade_mode === 'late' ? `Modo: último minuto (P ≥ ${Math.round(c.late_min_prob * 100)} %, de ${c.late_from_seconds} a ${c.late_to_seconds} s del cierre)`
-  : c.trade_mode === 'edge' ? 'Modo: sólo con ventaja'
-  : `Modo: seguir la predicción (P ≥ ${Math.round(50 + c.min_confidence * 50)} %, precio ≤ ${c.max_entry_price.toFixed(2)})`;
-const ALL_PAIRS = (['btc', 'eth', 'sol', 'xrp'] as Asset[]).flatMap((a) => (['5m', '15m'] as Interval[]).map((i) => `${a}:${i}`));
-
-function Autopilot({ nowSec }: { nowSec: number }) {
-  const toast = useToast();
-  const [cfg, setCfg] = useState<AutoCfg | null>(null);
-  const [sched, setSched] = useState<{ pair: string; next_decision_sec: number }[]>([]);
-  const [open, setOpen] = useState(false);
-  const [brakes, setBrakes] = useState<BrakeStatus | null>(null);
-  const load = () => {
-    call<BrakeStatus>('fw.brakes').then(setBrakes).catch(() => {});
-    call<AutoCfg>('fw.config').then(setCfg).catch(() => {});
-    call<{ pair: string; next_decision_sec: number }[]>('fw.schedule').then(setSched).catch(() => {});
-  };
-  useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, []);
-  if (!cfg) return null;
-  const on = cfg.enabled && cfg.auto_trade && cfg.pairs.length > 0;
-  const save = async (c: AutoCfg) => {
-    try { setCfg(await call<AutoCfg>('fw.setConfig', c)); load(); } catch (e) { toast((e as Error).message, true); }
-  };
-  const next = [...sched].sort((a, b) => a.next_decision_sec - b.next_decision_sec)[0];
-  const secs = next ? Math.max(0, next.next_decision_sec - nowSec) : 0;
-  return (
-    <section class={`card mb ${on ? 'neon-frame' : ''}`} style={{ padding: 16 }}>
-      <div class="row between wrap" style={{ gap: 14 }}>
-        <div class="row" style={{ gap: 14 }}>
-          <button class={`btn ${on ? 'primary' : ''}`} style={{ height: 44, minWidth: 190, fontSize: 15, fontWeight: 800, letterSpacing: '.04em' }}
-            onClick={() => save({ ...cfg, enabled: !on ? true : cfg.enabled, auto_trade: !on, pairs: cfg.pairs.length ? cfg.pairs : ['btc:15m'] }).then(() => toast(!on ? 'Piloto automático ENCENDIDO (dinero ficticio)' : 'Piloto automático APAGADO'))}>
-            {on ? '● PILOTO ON' : '○ PILOTO OFF'}
-          </button>
-          <div>
-            <div style={{ fontWeight: 700 }}>{on ? <span class="acc"><span class="live-badge" /> POLY opera solo con tu dinero ficticio</span> : 'Piloto automático apagado'}</div>
-            <div class="small muted">
-              {on
-                ? <>{modeText(cfg)} · {cfg.stake_mode === 'fixed' ? `${cfg.stake} USDC` : `${cfg.stake_percent} % del saldo`} por operación · {cfg.pairs.map((p) => p.replace(':', ' ').toUpperCase()).join(', ')}{next ? <> · próxima decisión <b>{next.pair.replace(':', ' ').toUpperCase()}</b> en <b class="acc">{mmss(secs)}</b></> : null}</>
-                : 'Enciéndelo para que POLY decida y opere en cada ventana sin que pulses nada. Funciona mientras POLY esté abierto (puede estar minimizado).'}
-            </div>
-          </div>
-        </div>
-        <button class="btn sm ghost" onClick={() => setOpen(!open)}>{open ? 'Cerrar ajustes' : 'Ajustes del piloto'}</button>
-      </div>
-      {on && brakes && (brakes.paused ? (
-        <div class="row between wrap mt">
-          <Notice tone="warn"><b>Piloto en pausa:</b> {brakes.reason}. Se reanuda solo a las 00:00 UTC.</Notice>
-          <button class="btn sm" onClick={() => call<BrakeStatus>('fw.resumeBrakes').then((b) => { setBrakes(b); toast('Piloto reanudado: los frenos cuentan desde ahora'); }).catch((e) => toast((e as Error).message, true))}>Reanudar ahora</button>
-        </div>
-      ) : (
-        <div class="tiny dim mt">Frenos · hoy {signed(brakes.pnl)} USDC{Number(cfg.max_daily_loss) > 0 ? ` (límite −${cfg.max_daily_loss})` : ' (sin límite diario)'} · {brakes.loss_streak} pérdida(s) seguidas{cfg.max_loss_streak > 0 ? ` de ${cfg.max_loss_streak}` : ''}</div>
-      ))}
-      {open && (
-        <div class="grid g3 mt" style={{ alignItems: 'start' }}>
-          <Field label="Modo" hint={MODE_HINT[cfg.trade_mode]}>
-            <Seg value={cfg.trade_mode} options={[['late', 'Último minuto'], ['edge', 'Sólo con ventaja'], ['direction', 'Seguir la predicción']]} onChange={(m) => save({ ...cfg, trade_mode: m })} />
-          </Field>
-          <Field label="Tamaño por operación">
-            <div class="row">
-              <Seg value={cfg.stake_mode} options={[['fixed', 'Fijo'], ['percent', '% saldo']]} onChange={(m) => save({ ...cfg, stake_mode: m })} />
-              {cfg.stake_mode === 'fixed'
-                ? <input class="input" style={{ width: 90 }} value={cfg.stake} onChange={(e) => save({ ...cfg, stake: (e.target as HTMLInputElement).value })} />
-                : <input class="input" style={{ width: 90 }} type="number" min="0.1" max="100" step="0.5" value={cfg.stake_percent} onChange={(e) => save({ ...cfg, stake_percent: Number((e.target as HTMLInputElement).value) })} />}
-            </div>
-          </Field>
-          <Field label="Pares que opera">
-            <div class="row wrap">{ALL_PAIRS.map((pp) => (
-              <label key={pp} class="check tiny"><input type="checkbox" checked={cfg.pairs.includes(pp)} onChange={(e) => save({ ...cfg, pairs: (e.target as HTMLInputElement).checked ? [...cfg.pairs, pp] : cfg.pairs.filter((x) => x !== pp) })} />{pp.replace(':', ' ').toUpperCase()}</label>
-            ))}</div>
-          </Field>
-          {cfg.trade_mode === 'late' && (
-            <>
-              <Field label="Probabilidad mínima (%)" hint="Del lado que compraría"><input class="input" type="number" min="50" max="99" step="1" value={Math.round(cfg.late_min_prob * 100)} onChange={(e) => save({ ...cfg, late_min_prob: Number((e.target as HTMLInputElement).value) / 100 })} /></Field>
-              <Field label="Vigila desde / hasta (s del cierre)" hint="Revisa cada 5 s. Mínimo 10 s para que dé tiempo a comprar.">
-                <div class="row">
-                  <input class="input" type="number" min="15" max="290" value={cfg.late_from_seconds} onChange={(e) => save({ ...cfg, late_from_seconds: Number((e.target as HTMLInputElement).value) })} />
-                  <input class="input" type="number" min="10" max="285" value={cfg.late_to_seconds} onChange={(e) => save({ ...cfg, late_to_seconds: Number((e.target as HTMLInputElement).value) })} />
-                </div>
-              </Field>
-            </>
-          )}
-          <Field label="Frenos: pérdida diaria (USDC) / pérdidas seguidas" hint="0 = sin límite. Pausan el piloto hasta las 00:00 UTC.">
-            <div class="row">
-              <input class="input" value={cfg.max_daily_loss} onChange={(e) => save({ ...cfg, max_daily_loss: (e.target as HTMLInputElement).value })} />
-              <input class="input" type="number" min="0" max="100" value={cfg.max_loss_streak} onChange={(e) => save({ ...cfg, max_loss_streak: Number((e.target as HTMLInputElement).value) })} />
-            </div>
-          </Field>
-          {cfg.trade_mode === 'direction' ? (
-            <>
-              <Field label="Probabilidad mínima" hint="P del lado elegido"><input class="input" type="number" min="50" max="99" step="1" value={Math.round(50 + cfg.min_confidence * 50)} onChange={(e) => save({ ...cfg, min_confidence: Math.min(Math.max((Number((e.target as HTMLInputElement).value) - 50) / 50, 0), 0.98) })} /></Field>
-              <Field label="Precio máximo de compra" hint="No compra si el lado cuesta más"><input class="input" type="number" min="0.05" max="0.99" step="0.01" value={cfg.max_entry_price} onChange={(e) => save({ ...cfg, max_entry_price: Number((e.target as HTMLInputElement).value) })} /></Field>
-            </>
-          ) : (
-            <Field label="Ventaja mínima (¢ por participación)"><input class="input" type="number" min="0" step="0.5" value={Number(cfg.min_edge) * 100} onChange={(e) => save({ ...cfg, min_edge: String(Number((e.target as HTMLInputElement).value) / 100) })} /></Field>
-          )}
-          <Field label={cfg.trade_mode === 'late' ? 'Registra la predicción a (s) del cierre' : 'Decide a (s) del cierre'} hint="5 m / 15 m">
-            <div class="row">
-              <input class="input" type="number" min="10" max="290" value={cfg.seconds_before_close['5m']} onChange={(e) => save({ ...cfg, seconds_before_close: { ...cfg.seconds_before_close, '5m': Number((e.target as HTMLInputElement).value) } })} />
-              <input class="input" type="number" min="10" max="890" value={cfg.seconds_before_close['15m']} onChange={(e) => save({ ...cfg, seconds_before_close: { ...cfg.seconds_before_close, '15m': Number((e.target as HTMLInputElement).value) } })} />
-            </div>
-          </Field>
-        </div>
-      )}
-    </section>
-  );
-}
-
-interface Act { id: string; asset: string; interval: string; window_start_utc: string; decided_at_utc: string; p_up: number; note: string; status: string; winner: string | null; paper_side: string | null; paper_cost: string | null; paper_status: string | null; paper_pnl: string | null }
-
-function ActivityFeed() {
-  const [rows, setRows] = useState<Act[]>([]);
-  const load = () => call<Act[]>('fw.activity', { limit: 15 }).then(setRows).catch(() => {});
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 8000);
-    const off = window.poly.onProgress((p) => p.task === 'forward' && load());
-    return () => { clearInterval(t); off(); };
-  }, []);
-  return (
-    <Card title="Registro del piloto automático" sub="cada decisión de POLY, con o sin operación">
-      {rows.length === 0 ? <div class="small muted">Todavía no hay decisiones. La primera llega en la próxima ventana de un par activado (mira la cuenta atrás arriba).</div> : (
-        <div class="tbl-wrap">
-          <table class="tbl">
-            <thead><tr><th>Hora</th><th>Par</th><th>POLY dijo</th><th>Decisión</th><th>Resultado</th><th class="num">P&L</th></tr></thead>
-            <tbody>
-              {rows.map((r) => {
-                const hit = r.winner ? (r.p_up >= 0.5 ? 'Up' : 'Down') === r.winner : null;
-                return (
-                  <tr key={r.id} class="new-row">
-                    <td class="nowrap small">{r.decided_at_utc.slice(11, 19)}</td>
-                    <td class="small">{r.asset.toUpperCase()} {r.interval} <span class="tiny dim">{r.window_start_utc.slice(11, 16)}</span></td>
-                    <td class="small">{r.p_up >= 0.5 ? <span class="pos">▲ SUBE {Math.round(r.p_up * 100)}%</span> : <span class="neg">▼ BAJA {Math.round((1 - r.p_up) * 100)}%</span>}</td>
-                    <td class="small">{r.paper_side ? <Badge tone="acc">{`operó ${r.paper_side} · ${Number(r.paper_cost).toFixed(2)}`}</Badge> : <span class="dim" title={r.note}>{r.note.length > 70 ? r.note.slice(0, 68) + '…' : r.note}</span>}</td>
-                    <td class="small">{r.status === 'pendiente' ? <span class="dim">esperando cierre</span> : r.winner ? <span class={hit ? 'pos' : 'neg'}>{hit ? '✓ acertó' : '✗ falló'} ({r.winner})</span> : <span class="dim">sin resolución</span>}</td>
-                    <td class={`num small ${Number(r.paper_pnl) > 0 ? 'pos' : Number(r.paper_pnl) < 0 ? 'neg' : ''}`}>{r.paper_pnl === null ? (r.paper_side ? 'abierta' : '—') : signed(r.paper_pnl)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </Card>
-  );
-}

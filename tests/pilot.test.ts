@@ -1,0 +1,395 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import Decimal from 'decimal.js';
+import { describe, expect, it } from 'vitest';
+import { FixtureProvider } from '../src/connectors/fixtures';
+import { schemas } from '../src/main/ipc-schemas';
+import { createCore } from '../src/services/core';
+import { fitToBudget, pilotBudget, PILOT_MAX_SECONDS, PILOT_MIN_SECONDS } from '../src/services/pilot';
+import { Db } from '../src/storage/db';
+
+const T0 = 1797163200; // múltiplo de 300 (inicio de ventana)
+type Raw = Record<string, unknown>;
+type Level = { price: string; size: string };
+
+/** Subyacente, libros y resolución controlados a mano. Up = token que termina en 1. */
+class Scripted extends FixtureProvider {
+  price: (t: number) => number = () => 100.5; // claramente por encima del price to beat (100) ⇒ P(Up) alta
+  upAsks: Level[] = [{ price: '0.60', size: '1000' }];
+  downAsks: Level[] = [{ price: '0.45', size: '1000' }];
+  upBids: Level[] = [{ price: '0.58', size: '1000' }];
+  downBids: Level[] = [{ price: '0.40', size: '1000' }];
+  winner: 'Up' | 'Down' | null = 'Up'; // null ⇒ la fuente no publica resolución
+  failBooks = 0;
+  noEvent = false;
+  slugsAsked: string[] = [];
+  constructor(private clk: { t: number }) { super(() => clk.t); }
+  override async getEventBySlug(slug: string) {
+    this.slugsAsked.push(slug);
+    if (this.noEvent) return null;
+    const e = (await super.getEventBySlug(slug)) as Raw | null;
+    if (!e) return null;
+    const meta = e.eventMetadata as Raw;
+    if (meta.priceToBeat) meta.priceToBeat = 100;
+    const m = (e.markets as Raw[])[0]!;
+    if (m.closed) {
+      if (this.winner) m.outcomePrices = JSON.stringify(this.winner === 'Up' ? ['1', '0'] : ['0', '1']);
+      else { m.closed = false; m.outcomePrices = JSON.stringify(['0.5', '0.5']); }
+    }
+    return e;
+  }
+  override async getReferenceKlines(_a: never, from: number, to: number) {
+    const out = [];
+    const ws = Math.floor(this.clk.t / 300) * 300;
+    // Antes de la ventana: ruido pequeño alrededor de 100. Dentro: el precio guionizado.
+    for (let t = Math.floor(from / 60) * 60; t < to; t += 60) out.push({ t, open: t >= ws ? this.price(t) : 100 + ((t / 60) % 2) * 0.02, close: t >= ws ? this.price(Math.min(t + 60, this.clk.t)) : 100 + ((t / 60 + 1) % 2) * 0.02 });
+    return out;
+  }
+  override async getReferenceSeconds(_a: never, from: number, to: number) {
+    const out: { t: number; price: number }[] = [];
+    for (let t = from; t < Math.min(to, this.clk.t); t++) out.push({ t, price: t < Math.floor(this.clk.t / 300) * 300 ? 100 : this.price(t) });
+    return out;
+  }
+  override async getBooks(ids: string[]) {
+    if (this.failBooks > 0) { this.failBooks--; throw new Error('HTTP 503 del CLOB'); }
+    return ids.map((id) => ({ asset_id: id, bids: id.endsWith('1') ? this.upBids : this.downBids, asks: id.endsWith('1') ? this.upAsks : this.downAsks }));
+  }
+}
+
+async function setup(opts: { file?: string; clk?: { t: number }; provider?: Scripted } = {}) {
+  const clk = opts.clk ?? { t: T0 + 10 };
+  const provider = opts.provider ?? new Scripted(clk);
+  const db = await Db.open({ filePath: opts.file ?? null });
+  const core = createCore({ db, provider, appVersion: 'test', now: () => new Date(clk.t * 1000) });
+  core.forward.setConfig({ ...core.forward.config(), enabled: false, pairs: [] }); // aislar: sólo el piloto
+  /** Lleva el reloj a `s` segundos antes del cierre de la ventana `w` (0 = la que empieza en T0) y ejecuta un paso. */
+  const at = async (s: number, w = 0) => { clk.t = T0 + 300 * (w + 1) - s; return core.tick(); };
+  const rows = () => core.pilot.history({ limit: 500 });
+  return { core, db, provider, clk, at, rows };
+}
+
+describe('piloto de prueba: configuración', () => {
+  it('sólo BTC, ETH o SOL; porcentaje entero 1–100; segundos dentro del rango', async () => {
+    const s = await setup();
+    const v = schemas['pilot.setConfig'];
+    expect(v.safeParse({ asset: 'xrp' }).success).toBe(false);
+    expect(v.safeParse({ percent: 0 }).success).toBe(false);
+    expect(v.safeParse({ percent: 101 }).success).toBe(false);
+    expect(v.safeParse({ percent: 2.5 }).success).toBe(false);
+    expect(v.safeParse({ decision_seconds: PILOT_MIN_SECONDS - 1 }).success).toBe(false);
+    expect(v.safeParse({ decision_seconds: PILOT_MAX_SECONDS + 1 }).success).toBe(false);
+    expect(v.safeParse({ interval: '15m' }).success).toBe(false); // no se puede elegir otra duración
+    for (const p of [1, 37, 100]) expect(s.core.pilot.setConfig({ percent: p }).config.percent).toBe(p);
+    expect(() => s.core.pilot.setConfig({ percent: 0 })).toThrow(/entre 1 y 100/);
+    expect(() => s.core.pilot.setConfig({ decision_seconds: 5 })).toThrow(/entre 15 y 280/);
+    expect(() => s.core.pilot.setConfig({ asset: 'xrp' as never })).toThrow(/BTC, ETH o SOL/);
+  });
+
+  it('presupuesto = saldo × % (a la baja, al céntimo) y el coste con comisión nunca lo supera', () => {
+    expect(pilotBudget('10', 37).toFixed(2)).toBe('3.70');
+    expect(pilotBudget('10.07', 33).toFixed(2)).toBe('3.32');
+    expect(pilotBudget('10', 100).toFixed(2)).toBe('10.00');
+    const asks = [{ price: '0.50', size: '4' }, { price: '0.70', size: '100' }];
+    for (const b of ['1', '3.33', '10', '57.91']) {
+      const { fill, cost } = fitToBudget(asks, new Decimal(b), new Decimal('0.07'));
+      expect(cost.lte(b)).toBe(true);
+      expect(cost.gt(new Decimal(b).minus('0.05'))).toBe(true); // usa casi todo el presupuesto
+      expect(fill.shares.gt(0)).toBe(true);
+    }
+  });
+
+  it('un cambio rige desde la primera ventana que aún no llegó a su decisión, y se dice cuál', async () => {
+    const s = await setup();
+    s.clk.t = T0 + 100; // 200 s antes del cierre
+    const a = s.core.pilot.setConfig({ enabled: true, decision_seconds: 60 });
+    expect(a.applies_from.start_utc).toBe(new Date(T0 * 1000).toISOString()); // la decisión (a 60 s) aún no llegó
+    const b = s.core.pilot.setConfig({ decision_seconds: 250 }); // su momento (50 s tras abrir) ya pasó
+    expect(b.applies_from.start_utc).toBe(new Date((T0 + 300) * 1000).toISOString());
+    expect(b.applies_from.label).toMatch(/^\d\d:\d\d–\d\d:\d\d UTC$/);
+    await s.at(250, 0); // la ventana actual no se decide con la nueva configuración
+    expect(s.rows()).toHaveLength(0);
+    await s.at(250, 1);
+    expect(s.rows()).toHaveLength(1);
+  });
+});
+
+describe('piloto de prueba: decisiones', () => {
+  it('una sola moneda y sólo 5 min: decide en el momento elegido, una vez por ventana', async () => {
+    const s = await setup();
+    s.core.pilot.setConfig({ enabled: true, asset: 'eth', percent: 10, decision_seconds: 45 });
+    await s.at(80);
+    await s.at(50);
+    expect(s.rows()).toHaveLength(0); // aún no es la hora
+    await s.at(45);
+    await s.at(40);
+    await s.at(30);
+    const r = s.rows();
+    expect(r).toHaveLength(1);
+    expect(r[0]!).toMatchObject({ asset: 'eth', interval: '5m', window_seconds: 300, status: 'abierta', side: 'Up' });
+    expect(r[0]!.slug).toBe(`eth-updown-5m-${T0}`);
+    expect(r[0]!.scheduled_decision_utc).toBe(new Date((T0 + 255) * 1000).toISOString());
+    expect(r[0]!.decided_at_utc).toBe(new Date((T0 + 255) * 1000).toISOString());
+    expect(r[0]!.seconds_before_close).toBe(45);
+    expect(s.provider.slugsAsked.every((x) => x.startsWith('eth-updown-5m-'))).toBe(true);
+    expect(s.core.paper.positions({ limit: 50 })).toHaveLength(1);
+  });
+
+  it('si POLY no estaba abierto a la hora (pasada la tolerancia) no decide esa ventana', async () => {
+    const s = await setup();
+    s.core.pilot.setConfig({ enabled: true, decision_seconds: 120 });
+    await s.at(30); // 90 s tarde
+    expect(s.rows()).toHaveLength(0);
+    expect(s.core.pilot.status().next!.window_start_sec).toBe(T0 + 300);
+  });
+
+  it('intenta comprar aunque el análisis diga NO OPERAR, y lo dice sin contradecirse', async () => {
+    const s = await setup();
+    s.provider.upAsks = [{ price: '0.97', size: '1000' }]; // ambos lados caros: sin ventaja tras comisión
+    s.provider.downAsks = [{ price: '0.97', size: '1000' }];
+    s.core.pilot.setConfig({ enabled: true, percent: 50 });
+    await s.at(60);
+    const r = s.rows()[0]!;
+    expect(r.analyzer_action).toBe('none');
+    expect(r.side).toBe('Up');
+    expect(r.status).toBe('abierta');
+    expect(r.p_up).toBeGreaterThan(0.7);
+    expect(r.side_reason).toMatch(/de que SUBA.*elige SUBE \(Up\)/);
+    expect(r.reason).toMatch(/^Compró SUBE \(Up\).*NO OPERAR.*intenta comprar igualmente/);
+    expect(Number(r.avg_price)).toBeCloseTo(0.97, 6);
+  });
+
+  it('elige BAJA cuando el modelo ve más probable que baje', async () => {
+    const s = await setup();
+    s.provider.price = () => 99.5;
+    s.core.pilot.setConfig({ enabled: true });
+    await s.at(60);
+    expect(s.rows()[0]!).toMatchObject({ side: 'Down', status: 'abierta' });
+    expect(s.rows()[0]!.p_up!).toBeLessThan(0.3);
+    expect(s.rows()[0]!.side_reason).toMatch(/elige BAJA \(Down\)/);
+  });
+
+  it('usa el % del saldo disponible en el momento de comprar, comisión incluida', async () => {
+    const s = await setup();
+    s.provider.winner = null; // sin liquidar entre ventanas: el saldo sólo cambia por la compra
+    s.core.paper.reset('10');
+    s.core.pilot.setConfig({ enabled: true, percent: 37 });
+    await s.at(60);
+    const r = s.rows()[0]!;
+    expect(r.balance_before).toBe('10.00');
+    expect(r.requested_amount).toBe('3.70');
+    expect(new Decimal(r.used_amount!).lte('3.70')).toBe(true);
+    expect(new Decimal(r.used_amount!).gt('3.60')).toBe(true);
+    expect(new Decimal(r.stake_filled!).plus(r.fee!).toFixed(6)).toBe(new Decimal(r.used_amount!).toFixed(6));
+    expect(s.core.paper.account().balance).toBe(new Decimal('10').minus(r.used_amount!).toDecimalPlaces(6).toFixed());
+    // Siguiente ventana: el 37 % se calcula sobre el saldo de ese momento, no sobre los 10 iniciales.
+    await s.at(60, 1);
+    const r2 = s.rows()[0]!;
+    expect(r2.balance_before).toBe(new Decimal(10).minus(r.used_amount!).toFixed(2));
+    expect(r2.requested_amount).toBe(pilotBudget(new Decimal(10).minus(r.used_amount!), 37).toFixed(2));
+  });
+
+  it('100 % nunca gasta más que el saldo', async () => {
+    const s = await setup();
+    s.core.paper.reset('10');
+    s.core.pilot.setConfig({ enabled: true, percent: 100 });
+    await s.at(60);
+    const r = s.rows()[0]!;
+    expect(r.status).toBe('abierta');
+    expect(new Decimal(r.used_amount!).lte('10')).toBe(true);
+    expect(new Decimal(s.core.paper.account().balance).gte(0)).toBe(true);
+  });
+});
+
+describe('piloto de prueba: intentos sin compra (con su motivo)', () => {
+  it('importe menor que el mínimo', async () => {
+    const s = await setup();
+    s.core.paper.reset('10');
+    s.core.pilot.setConfig({ enabled: true, percent: 5 }); // 0,50 USDC
+    await s.at(60);
+    expect(s.rows()[0]!).toMatchObject({ status: 'sin_compra', side: 'Up', requested_amount: '0.50', used_amount: null, position_id: null });
+    expect(s.rows()[0]!.reason).toMatch(/5 % de 10,00 USDC = 0,50 USDC.*mínimo de 1,00 USDC/);
+    expect(s.core.paper.positions({ limit: 10 })).toHaveLength(0);
+  });
+
+  it('nadie vende el lado elegido', async () => {
+    const s = await setup();
+    s.provider.upAsks = [];
+    s.core.pilot.setConfig({ enabled: true });
+    await s.at(60);
+    expect(s.rows()[0]!.status).toBe('sin_compra');
+    expect(s.rows()[0]!.reason).toMatch(/nadie vendía Up/);
+  });
+
+  it('liquidez muy escasa: compra parcial si llega al mínimo; si no, sin compra', async () => {
+    const s = await setup();
+    s.provider.upAsks = [{ price: '0.60', size: '3' }]; // 1,80 USDC disponibles
+    s.core.pilot.setConfig({ enabled: true, percent: 50 });
+    await s.at(60);
+    expect(s.rows()[0]!.status).toBe('abierta');
+    expect(s.rows()[0]!.reason).toMatch(/Compra parcial/);
+    s.provider.upAsks = [{ price: '0.60', size: '1' }]; // 0,60 USDC
+    await s.at(60, 1);
+    expect(s.rows()[0]!.status).toBe('sin_compra');
+    expect(s.rows()[0]!.reason).toMatch(/liquidez insuficiente/);
+  });
+
+  it('fallo de la API: reintenta dentro de la tolerancia y, si sigue, registra el error', async () => {
+    const s = await setup();
+    s.core.pilot.setConfig({ enabled: true, decision_seconds: 60 });
+    s.provider.failBooks = 1;
+    await s.at(60);
+    expect(s.rows()).toHaveLength(0); // primer fallo: reintenta
+    expect(s.core.pilot.status().pending_retry).toMatch(/503/);
+    await s.at(55);
+    expect(s.rows()[0]!.status).toBe('abierta'); // el reintento funcionó
+    s.provider.failBooks = 99;
+    await s.at(60, 1);
+    await s.at(55, 1);
+    await s.at(50, 1);
+    await s.at(45, 1);
+    await s.at(40, 1); // fin de la tolerancia (20 s)
+    const r = s.rows()[0]!;
+    expect(r.status).toBe('sin_compra');
+    expect(r.error).toMatch(/503/);
+    expect(r.reason).toMatch(/no se pudieron obtener los datos/);
+  });
+
+  it('ventana no publicada en la fuente', async () => {
+    const s = await setup();
+    s.provider.noEvent = true;
+    s.core.pilot.setConfig({ enabled: true });
+    for (const x of [60, 55, 50, 45, 40]) await s.at(x);
+    expect(s.rows()[0]!.status).toBe('sin_compra');
+    expect(s.rows()[0]!.error).toMatch(/no publicada/);
+  });
+});
+
+describe('piloto de prueba: resultados y contabilidad', () => {
+  it('liquida sólo con resultado oficial y actualiza registro y cuenta', async () => {
+    const s = await setup();
+    s.core.paper.reset('10');
+    s.core.pilot.setConfig({ enabled: true, percent: 50 });
+    await s.at(60);
+    const open = s.rows()[0]!;
+    let v = await s.core.paper.view();
+    expect(v.contributed).toBe('10.00');
+    expect(v.committed).toBe(new Decimal(open.used_amount!).toFixed(2));
+    expect(v.available).toBe(new Decimal(10).minus(open.used_amount!).toFixed(2));
+    // valor estimado = venta a los bids actuales (0,58) con comisión: no es el coste
+    expect(v.estimated_value).not.toBeNull();
+    expect(new Decimal(v.estimated_value!).lt(open.used_amount!)).toBe(true);
+    expect(v.unrealized_pnl).toBe(new Decimal(v.estimated_value!).minus(new Decimal(open.used_amount!).toFixed(2)).toFixed(2));
+    expect(v.realized_pnl).toBe('0.00');
+    expect(v.includes_estimate).toBe(true);
+    // Tras el cierre, sin bids válidos de la ventana cerrada: sin valorar (nunca 0 ni coste)
+    s.clk.t = T0 + 301;
+    v = await s.core.paper.view();
+    expect(v.estimated_value).toBeNull();
+    expect(v.unvalued_positions).toBe(1);
+    expect(s.core.pilot.history()[0]!.display_state).toBe('esperando_resultado');
+    // Resolución oficial: Up gana
+    await s.at(-40);
+    const done = s.rows()[0]!;
+    expect(done).toMatchObject({ status: 'ganada', winner: 'Up', payout: new Decimal(open.shares!).toDecimalPlaces(6).toFixed() });
+    expect(done.pnl).toBe(new Decimal(open.shares!).minus(open.used_amount!).toDecimalPlaces(6).toFixed());
+    v = await s.core.paper.view();
+    expect(v.open_positions).toBe(0);
+    expect(v.realized_pnl).toBe(new Decimal(done.pnl!).toFixed(2));
+    expect(v.total_pnl).toBe(v.realized_pnl);
+    expect(v.available).toBe(new Decimal(10).plus(done.pnl!).toFixed(2));
+    expect(v.wins).toBe(1);
+  });
+
+  it('pérdida: paga 0 y la pérdida es el coste', async () => {
+    const s = await setup();
+    s.provider.winner = 'Down';
+    s.core.pilot.setConfig({ enabled: true });
+    await s.at(60);
+    await s.at(-40);
+    const r = s.rows()[0]!;
+    expect(r).toMatchObject({ status: 'perdida', winner: 'Down', payout: '0' });
+    expect(r.pnl).toBe(new Decimal(r.used_amount!).neg().toDecimalPlaces(6).toFixed());
+  });
+
+  it('sin resolución publicada: NO devuelve el coste a las 3 h, sigue comprometido y se resuelve cuando la fuente publica', async () => {
+    const s = await setup();
+    s.core.paper.reset('10');
+    s.provider.winner = null;
+    s.core.pilot.setConfig({ enabled: true, percent: 50 });
+    await s.at(60);
+    const bal = s.core.paper.account().balance;
+    for (const h of [1, 3.5, 5]) { s.clk.t = T0 + 300 + h * 3600; await s.core.tick(); }
+    expect(s.core.paper.account().balance).toBe(bal);
+    expect(s.core.paper.positions({ limit: 5 })[0]!.status).toBe('abierta');
+    const r = s.core.pilot.history()[0]!;
+    expect(r.status).toBe('abierta');
+    expect(r.display_state).toBe('sin_resolucion');
+    expect(r.check_count).toBeGreaterThan(0);
+    expect((await s.core.paper.view()).unvalued_positions).toBe(1);
+    s.provider.winner = 'Up';
+    s.clk.t += 700;
+    await s.core.tick();
+    expect(s.core.pilot.history()[0]!.status).toBe('ganada');
+  });
+
+  it('corrige posiciones antiguas que ≤0.7.0 cerró «devolviendo el coste» si la fuente ya resolvió', async () => {
+    const s = await setup();
+    s.core.paper.reset('100');
+    s.core.pilot.setConfig({ enabled: true, percent: 10 });
+    await s.at(60);
+    const p = s.core.paper.positions({ limit: 1 })[0]!;
+    // Simula lo que hacía 0.7.0: sin resolución en 3 h ⇒ coste devuelto y estado sin_resolucion
+    s.db.run("UPDATE paper_positions SET status = 'sin_resolucion', payout = cost, pnl = '0', closed_at_utc = ? WHERE id = ?", [new Date().toISOString(), p.id]);
+    s.db.run('UPDATE paper_accounts SET balance = ?', ['100']);
+    let v = await s.core.paper.view();
+    expect(v.legacy_assumed).toBe(1);
+    s.provider.winner = 'Down';
+    s.clk.t = T0 + 300 + 4 * 3600;
+    await s.core.tick();
+    v = await s.core.paper.view();
+    expect(v.legacy_assumed).toBe(0);
+    expect(v.available).toBe(new Decimal(100).minus(p.cost).toFixed(2)); // se descuenta la pérdida real
+    expect(s.core.paper.positions({ limit: 1 })[0]!.status).toBe('perdida');
+  });
+});
+
+describe('piloto de prueba: persistencia y exportación', () => {
+  it('tras reiniciar POLY: conserva historial y configuración y no repite la compra de la ventana', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poly-pilot-'));
+    const file = path.join(dir, 'poly.sqlite');
+    const clk = { t: T0 + 10 };
+    const a = await setup({ file, clk });
+    a.core.pilot.setConfig({ enabled: true, asset: 'sol', percent: 20, decision_seconds: 60 });
+    await a.at(60);
+    expect(a.rows()).toHaveLength(1);
+    a.db.saveNow();
+    // «Reinicio»: nueva base abierta desde el mismo archivo, nuevo núcleo, mismo minuto
+    const b = await setup({ file, clk });
+    expect(b.core.pilot.config()).toMatchObject({ enabled: true, asset: 'sol', percent: 20, decision_seconds: 60 });
+    await b.at(55);
+    await b.at(50);
+    expect(b.rows()).toHaveLength(1);
+    expect(b.core.paper.positions({ limit: 10 })).toHaveLength(1);
+    await b.at(60, 1);
+    expect(b.rows()).toHaveLength(2);
+  });
+
+  it('exporta CSV y JSON con todas las columnas, sólo de la fuente activa', async () => {
+    const s = await setup();
+    s.core.pilot.setConfig({ enabled: true });
+    await s.at(60);
+    s.provider.upAsks = [];
+    await s.at(60, 1);
+    const csv = s.core.pilot.exportCsv();
+    const lines = csv.trim().split('\r\n');
+    expect(lines).toHaveLength(3);
+    for (const col of ['decided_at_utc', 'scheduled_decision_utc', 'asset', 'window_start_utc', 'config', 'balance_before', 'percent', 'requested_amount', 'used_amount', 'p_up', 'side', 'side_reason', 'analyzer_action', 'book_levels', 'fee', 'shares', 'position_id', 'status', 'data_mode', 'error', 'winner', 'payout', 'pnl', 'display_state']) {
+      expect(lines[0]!.split(',')).toContain(col);
+    }
+    const j = s.core.pilot.exportJson('test');
+    expect(j).toMatchObject({ format: 'poly-pilot-history', source: 'fixture-simulado', data_mode: 'simulado' });
+    expect(j.rows).toHaveLength(2);
+    expect(schemas['pilot.export'].safeParse({ format: 'xml' }).success).toBe(false);
+  });
+});

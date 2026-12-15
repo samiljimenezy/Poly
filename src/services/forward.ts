@@ -64,7 +64,8 @@ export const DEFAULT_AUTO: AutoConfig = {
   seconds_before_close: { '5m': 60, '15m': 120 },
   stake: '10',
   min_edge: '0.03',
-  auto_trade: true,
+  // 0.8.0: el piloto antiguo multipar queda apagado por defecto; lo sustituye el piloto de prueba (services/pilot.ts).
+  auto_trade: false,
   stake_mode: 'fixed',
   stake_percent: 2,
   trade_mode: 'late',
@@ -214,6 +215,11 @@ export class ForwardTester {
     this.lastTick = { at_utc: nowIso(this.ctx), recorded, resolved, errors };
     if (errors.length) this.ctx.log('warn', `forward-test: ${errors.join(' | ')}`);
     return { recorded, resolved, traded, measured, errors };
+  }
+
+  /** Para otros servicios (piloto de prueba): misma evaluación y misma caché de ventanas que el marcador. */
+  evaluateWindow(slug: string, asset: UpDownAsset, start: number, now: number) {
+    return this.evaluate(slug, asset, start, now, this.config());
   }
 
   /** Ventana, libros y predicción con lo disponible en `now`. */

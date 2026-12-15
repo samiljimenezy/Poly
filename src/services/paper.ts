@@ -10,12 +10,20 @@ import Decimal from 'decimal.js';
 import { round5, ValidationError, walkAsks, walkBids, type Fill } from '../analytics/engine';
 import { applyBook, normalizeBook } from '../connectors/normalize';
 import { normalizeUpDownEvent, updownSlug, windowStartFor, type UpDownAsset, type UpDownInterval, type UpDownWindow } from '../connectors/updown';
-import type { OrderBook } from '../shared/contracts';
+import type { AccountView, OrderBook } from '../shared/contracts';
 import { nowIso, type ServiceContext } from './context';
 import { CRYPTO_FEE_RATE_DOCS } from './updown';
 
 type Raw = Record<string, unknown>;
 export const DEFAULT_PAPER_BALANCE = '1000';
+type OpenOpts = { origin?: 'manual' | 'poly-auto'; prediction_id?: string; p_up?: number; label?: string };
+
+/** Cada cuánto se vuelve a consultar una ventana ya cerrada que sigue sin resolución publicada. */
+export function recheckEverySec(secondsSinceEnd: number): number {
+  if (secondsSinceEnd < 15 * 60) return 0; // cada paso (≈5 s)
+  if (secondsSinceEnd < 2 * 3600) return 60;
+  return 600;
+}
 
 export interface PaperAccount {
   source: string;
@@ -166,7 +174,15 @@ export class PaperService {
   }
 
   /** Registra una posición desde un llenado ya calculado (lo usa el forward test). */
-  open(w: UpDownWindow, side: 'Up' | 'Down', token: string, stake: Decimal, fill: Fill, rate: string, opts: { origin?: 'manual' | 'poly-auto'; prediction_id?: string; p_up?: number } = {}): PaperPosition {
+  open(w: UpDownWindow, side: 'Up' | 'Down', token: string, stake: Decimal, fill: Fill, rate: string, opts: OpenOpts = {}): PaperPosition {
+    let id = '';
+    this.account(); // crea la cuenta si falta, fuera de la transacción (sql.js no admite transacciones anidadas)
+    this.ctx.db.tx(() => { id = this.openNoTx(w, side, token, stake, fill, rate, opts); });
+    return this.ctx.db.get<PaperPosition>('SELECT * FROM paper_positions WHERE id = ?', [id])!;
+  }
+
+  /** Igual que `open` pero dentro de una transacción ya abierta por quien llama (el piloto guarda su decisión en la misma). Devuelve el id. */
+  openNoTx(w: UpDownWindow, side: 'Up' | 'Down', token: string, stake: Decimal, fill: Fill, rate: string, opts: OpenOpts = {}): string {
     if (fill.shares.lte(0)) throw new ValidationError('No se obtuvo ninguna participación con el libro actual.');
     const fee = round5(fill.fee_raw);
     const cost = fill.stake_filled.plus(fee);
@@ -175,17 +191,16 @@ export class PaperService {
     const id = this.ctx.newId();
     const nb = new Decimal(a.balance).minus(cost);
     const note = fill.filled_fully ? '' : `Profundidad insuficiente: se ejecutaron ${fill.stake_filled.toFixed(2)} de ${stake.toFixed(2)} USDC.`;
-    this.ctx.db.tx(() => {
-      this.ctx.db.raw.run(
-        `INSERT INTO paper_positions(id, source, origin, prediction_id, slug, asset, interval, market_id, side, token_id, window_start_utc, window_end_utc, opened_at_utc,
-          stake, shares, avg_price, fee, fee_rate, cost, status, p_up_at_entry, epoch, note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'abierta',?,?,?)`,
-        [id, this.source, opts.origin ?? 'manual', opts.prediction_id ?? null, w.slug, w.asset, w.interval, w.market_id, side, token, w.start_utc, w.end_utc, nowIso(this.ctx),
-          money(fill.stake_filled), money(fill.shares), fill.avg_price.toDecimalPlaces(6).toFixed(), fee.toFixed(), rate, money(cost), opts.p_up ?? null, a.epoch, note],
-      );
-      this.setBalance(nb);
-      this.ledger('compra', money(cost.neg()), money(nb), id, `${opts.origin === 'poly-auto' ? 'POLY' : 'Manual'}: ${w.asset.toUpperCase()} ${w.interval} ${side} · ${fill.shares.toFixed(2)} part. a ${fill.avg_price.toFixed(4)}`);
-    });
-    return this.ctx.db.get<PaperPosition>('SELECT * FROM paper_positions WHERE id = ?', [id])!;
+    const origin = opts.origin ?? 'manual';
+    this.ctx.db.raw.run(
+      `INSERT INTO paper_positions(id, source, origin, prediction_id, slug, asset, interval, market_id, side, token_id, window_start_utc, window_end_utc, opened_at_utc,
+        stake, shares, avg_price, fee, fee_rate, cost, status, p_up_at_entry, epoch, note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'abierta',?,?,?)`,
+      [id, this.source, origin, opts.prediction_id ?? null, w.slug, w.asset, w.interval, w.market_id, side, token, w.start_utc, w.end_utc, nowIso(this.ctx),
+        money(fill.stake_filled), money(fill.shares), fill.avg_price.toDecimalPlaces(6).toFixed(), fee.toFixed(), rate, money(cost), opts.p_up ?? null, a.epoch, note],
+    );
+    this.setBalance(nb);
+    this.ledger('compra', money(cost.neg()), money(nb), id, `${opts.label ?? (origin === 'poly-auto' ? 'POLY' : 'Manual')}: ${w.asset.toUpperCase()} ${w.interval} ${side} · ${fill.shares.toFixed(2)} part. a ${fill.avg_price.toFixed(4)}`);
+    return id;
   }
 
   /** Vende una posición abierta recorriendo los bids actuales. */
@@ -211,47 +226,73 @@ export class PaperService {
     return this.ctx.db.get<PaperPosition>('SELECT * FROM paper_positions WHERE id = ?', [p.id])!;
   }
 
-  /** Liquida posiciones cuya ventana ya se resolvió. Seguro de llamar a menudo. */
+  private lastCheck = new Map<string, number>();
+
+  /**
+   * Liquida posiciones cuya ventana ya tiene resolución OFICIAL publicada (outcomePrices 1/0 en la fuente).
+   * Sin resolución la posición sigue abierta (el dinero sigue comprometido) y se vuelve a consultar con espera creciente:
+   * nunca se inventa un resultado ni se devuelve el coste por supuesto (las ≤0.7.0 lo hacían a las 3 h; esas filas
+   * antiguas `sin_resolucion` también se vuelven a comprobar y se corrigen si la fuente ya resolvió).
+   * Devuelve las posiciones liquidadas. Seguro de llamar a menudo.
+   */
   async settle(errors: string[] = []): Promise<number> {
     const now = this.ctx.provider.nowSec();
-    const open = this.ctx.db.all<PaperPosition>("SELECT * FROM paper_positions WHERE source = ? AND status = 'abierta' AND window_end_utc <= ? ORDER BY window_end_utc LIMIT 30", [this.source, new Date((now - 30) * 1000).toISOString()]);
+    const candidates = this.ctx.db.all<PaperPosition>(
+      "SELECT * FROM paper_positions WHERE source = ? AND status IN ('abierta','sin_resolucion') AND window_end_utc <= ? ORDER BY window_end_utc",
+      [this.source, new Date((now - 30) * 1000).toISOString()]);
+    const due = candidates.filter((p) => {
+      const end = Date.parse(p.window_end_utc) / 1000;
+      const every = p.status === 'sin_resolucion' ? 600 : recheckEverySec(now - end);
+      return now - (this.lastCheck.get(p.id) ?? 0) >= every;
+    }).slice(0, 30);
     let n = 0;
     const bySlug = new Map<string, UpDownWindow | null>();
-    for (const p of open) {
+    for (const p of due) {
+      this.lastCheck.set(p.id, now);
       try {
         if (!bySlug.has(p.slug)) {
           const ev = await this.ctx.provider.getEventBySlug(p.slug);
           bySlug.set(p.slug, ev ? normalizeUpDownEvent(ev as Raw, p.slug, now) : null);
         }
         const w = bySlug.get(p.slug);
-        const end = Date.parse(p.window_end_utc) / 1000;
-        if (w?.winner) {
-          const won = w.winner === p.side;
-          const payout = won ? new Decimal(p.shares) : new Decimal(0);
-          const pnl = payout.minus(p.cost);
-          const a = this.account();
+        if (!w?.winner) continue;
+        const won = w.winner === p.side;
+        const payout = won ? new Decimal(p.shares) : new Decimal(0);
+        const pnl = payout.minus(p.cost);
+        const a = this.account();
+        if (p.status === 'abierta') {
           const nb = new Decimal(a.balance).plus(payout);
           this.ctx.db.tx(() => {
             this.ctx.db.raw.run('UPDATE paper_positions SET status = ?, payout = ?, pnl = ?, closed_at_utc = ? WHERE id = ?', [won ? 'ganada' : 'perdida', money(payout), money(pnl), nowIso(this.ctx), p.id]);
             this.setBalance(nb);
-            this.ledger('cobro', money(payout), money(nb), p.id, `${p.asset.toUpperCase()} ${p.interval} ${p.side}: ${won ? 'ganada' : 'perdida'} (resultado ${w.winner}) · P&L ${pnl.toFixed(2)}`);
+            this.ledger('cobro', money(payout), money(nb), p.id, `${p.asset.toUpperCase()} ${p.interval} ${p.side}: ${won ? 'ganada' : 'perdida'} (resultado oficial ${w.winner}) · P&L ${pnl.toFixed(2)}`);
           });
-          n++;
-        } else if (now > end + 3 * 3600) {
-          // Sin resolución publicada en 3 h: se devuelve el coste y se marca (supuesto documentado).
-          const a = this.account();
-          const nb = new Decimal(a.balance).plus(p.cost);
+        } else {
+          // Fila antigua: se devolvió el coste por supuesto. Ahora hay resultado oficial: se corrige saldo y registro.
+          const delta = payout.minus(p.cost);
+          const nb = new Decimal(a.balance).plus(delta);
           this.ctx.db.tx(() => {
-            this.ctx.db.raw.run("UPDATE paper_positions SET status = 'sin_resolucion', payout = ?, pnl = '0', closed_at_utc = ? WHERE id = ?", [p.cost, nowIso(this.ctx), p.id]);
+            this.ctx.db.raw.run('UPDATE paper_positions SET status = ?, payout = ?, pnl = ?, note = ? WHERE id = ?', [won ? 'ganada' : 'perdida', money(payout), money(pnl), `${p.note ? p.note + ' · ' : ''}Corregida: antes se había devuelto el coste por supuesto; resultado oficial ${w.winner}.`, p.id]);
             this.setBalance(nb);
-            this.ledger('cobro', p.cost, money(nb), p.id, 'Sin resolución en 3 h: coste devuelto (supuesto)');
+            this.ledger('cobro', money(delta), money(nb), p.id, `Corrección ${p.asset.toUpperCase()} ${p.interval} ${p.side}: resultado oficial ${w.winner} (antes «coste devuelto por supuesto») · ajuste ${delta.toFixed(2)}`);
           });
         }
+        n++;
       } catch (e) {
         errors.push(`liquidar ${p.slug}: ${(e as Error).message}`);
       }
     }
     return n;
+  }
+
+  /** Último instante (s) en que se consultó la resolución de una posición, si se hizo en esta sesión. */
+  lastCheckSec(positionId: string): number | undefined {
+    return this.lastCheck.get(positionId);
+  }
+
+  /** Fuerza volver a consultar en el próximo paso las posiciones sin resolución (botón «Volver a verificar»). */
+  recheckNow() {
+    this.lastCheck.clear();
   }
 
   positions(opts: { status?: 'abiertas' | 'cerradas'; limit?: number; pair?: string } = {}): PaperPosition[] {
@@ -297,6 +338,7 @@ export class PaperService {
       const cost = xs.reduce((s, p) => s.plus(p.cost), new Decimal(0));
       return { n: xs.length, wins: xs.filter((p) => Number(p.pnl) > 0).length, pnl: pnl.toFixed(2), roi: cost.gt(0) ? Number(pnl.div(cost).toFixed(6)) : null };
     };
+    // `equity` aquí es saldo + coste de lo abierto (base de coste, NO valor de mercado). Para valor estimado usar view().
     const decided = closed.filter((p) => p.status !== 'sin_resolucion');
     return {
       source: a.source,
@@ -317,6 +359,71 @@ export class PaperService {
       poly: by('poly-auto'),
       curve,
       since_utc: since,
+    };
+  }
+
+  /**
+   * Cuenta desglosada. Valora una posición abierta sólo si su ventana sigue abierta y los bids actuales absorben TODAS
+   * sus participaciones (venta simulada con comisión). Si no, queda «sin valorar»: nunca se usa 0 ni el coste como valor.
+   */
+  async view(): Promise<AccountView> {
+    const a = this.account();
+    const now = this.ctx.provider.nowSec();
+    const closed = this.ctx.db.all<PaperPosition>("SELECT * FROM paper_positions WHERE source = ? AND status <> 'abierta' AND epoch = ?", [this.source, a.epoch]);
+    const open = this.ctx.db.all<PaperPosition>("SELECT * FROM paper_positions WHERE source = ? AND status = 'abierta'", [this.source]);
+    const live = open.filter((p) => now < Date.parse(p.window_end_utc) / 1000 - 5);
+    let books: OrderBook[] = [];
+    if (live.length) {
+      try {
+        const raw = await this.ctx.provider.getBooks([...new Set(live.map((p) => p.token_id))]);
+        books = (raw as Raw[]).map((b) => normalizeBook(b, String(b.asset_id ?? ''), nowIso(this.ctx), this.source === 'fixture-simulado' ? 'fixture-simulado' : 'clob'));
+      } catch { books = []; }
+    }
+    let committed = new Decimal(0);
+    let value = new Decimal(0);
+    let valuedCost = new Decimal(0);
+    let unvaluedCost = new Decimal(0);
+    let valued = 0;
+    for (const p of open) {
+      committed = committed.plus(p.cost);
+      const book = live.includes(p) ? books.find((b) => b.token_id === p.token_id) : undefined;
+      const sale = book?.bids.length ? walkBids(book.bids, new Decimal(p.shares), new Decimal(p.fee_rate)) : null;
+      if (sale?.filled_fully) {
+        value = value.plus(sale.proceeds);
+        valuedCost = valuedCost.plus(p.cost);
+        valued++;
+      } else {
+        unvaluedCost = unvaluedCost.plus(p.cost);
+      }
+    }
+    const real = closed.filter((p) => p.status === 'ganada' || p.status === 'perdida' || p.status === 'vendida');
+    const realized = real.reduce((s2, p) => s2.plus(p.pnl ?? 0), new Decimal(0));
+    // Cada componente se redondea al céntimo y el total es la suma de lo mostrado (así cuadra a la vista).
+    const unrealized = valued ? value.toDecimalPlaces(2).minus(valuedCost.toDecimalPlaces(2)) : null;
+    const total = realized.toDecimalPlaces(2).plus(unrealized ?? 0);
+    const contributed = new Decimal(a.initial_balance).plus(a.net_deposits);
+    return {
+      source: a.source,
+      data_mode: a.source === 'fixture-simulado' ? 'simulado' : 'real',
+      since_utc: a.reset_at_utc,
+      contributed: contributed.toFixed(2),
+      available: new Decimal(a.balance).toFixed(2),
+      committed: committed.toFixed(2),
+      open_positions: open.length,
+      estimated_value: valued ? value.toFixed(2) : null,
+      valued_positions: valued,
+      unvalued_positions: open.length - valued,
+      unvalued_cost: unvaluedCost.toFixed(2),
+      realized_pnl: realized.toFixed(2),
+      unrealized_pnl: unrealized ? unrealized.toFixed(2) : null,
+      total_pnl: total.toFixed(2),
+      total_return: contributed.gt(0) ? total.div(contributed).toDecimalPlaces(6).toFixed() : null,
+      includes_estimate: open.length > 0,
+      closed: real.length,
+      wins: real.filter((p) => new Decimal(p.pnl ?? 0).gt(0)).length,
+      losses: real.filter((p) => new Decimal(p.pnl ?? 0).lt(0)).length,
+      legacy_assumed: closed.filter((p) => p.status === 'sin_resolucion').length,
+      valued_at_utc: nowIso(this.ctx),
     };
   }
 

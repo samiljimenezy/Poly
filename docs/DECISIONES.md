@@ -148,3 +148,29 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - **Veredicto sólo a 60 s**, fijado de antemano, con ≥ 2000 ventanas distintas, ≥ 100 compras y ≥ 10 pérdidas. Los demás instantes son exploratorios.
 - La agitación (movimiento de 5 min frente al de 1 h) se mide por tercios y no filtra nada.
 - Prueba con la app y la API reales (2026-12-14, 26 min, dinero ficticio, 16 operaciones): saldo cuadrado al céntimo, sin errores de pantalla, y se recuperó sola de un corte de red. Destapó un fallo: sin vendedores, «Mercado dice» usaba un precio indicativo atrasado (19,5 % con el libro en 99 %), lo que también hacía parecer peor al mercado en el marcador. Corregido: se usa el mejor precio que quede en el libro.
+
+## D28 · Base de la 0.8.0 (2026-12-15)
+- En la carpeta del usuario el código era 0.6.0 (idéntico al de `main`) y había un Setup 0.7.0 (el de la rama `lenin/0.7.0`, SHA-256 `873b9fea…484e`). La 0.7.0 ya está publicada con el esquema v5; quien la instaló tiene su base en v5. Construir sobre 0.6.0 y reutilizar el número v5 rompería esas bases.
+- Decisión: la 0.8.0 parte del código de `lenin/0.7.0` (incluye la corrección del modelo y del backtest) y añade la migración **v6**. Probado: base real de 0.7.0 (v5) → v6 con copia previa y sin pérdida de datos; también 0.1.0 → v6.
+
+## D29 · Piloto de prueba Up/Down 5 min (2026-12-15, contrato 1.9.0, esquema v6)
+- Objetivo del usuario: ver con dinero ficticio qué haría un piloto que **compra en cada ventana**, no sólo cuando hay ventaja. Sólo una moneda (BTC, ETH o SOL), sólo ventanas de 5 minutos.
+- En el instante elegido (15–280 s antes del cierre; tolerancia de 20 s tras la hora programada para reintentos) elige el lado con P ≥ 50 % del modelo (empate exacto ⇒ Up por regla fija) e intenta comprar **aunque el análisis de ventaja diga NO OPERAR**. Se guardan por separado la dirección prevista (SUBE/BAJA), la recomendación por ventaja (OPERAR/NO OPERAR) y el motivo, para que no parezcan contradictorios.
+- Importe = % entero del saldo disponible **en ese momento**, comisión incluida, redondeado a la baja al céntimo; se ajusta recorriendo el libro para que el coste real (llenado + comisión) nunca supere ese importe. Si el libro no alcanza, compra lo que haya (como una orden que se llena parcialmente) y lo dice; si no llega al mínimo de 1 USDC, no compra.
+- Nunca inventa una compra: sin ventana, sin datos, sin ask, saldo o importe insuficiente, o fallo de la API ⇒ fila «intento sin compra» con el motivo. Un fallo de la API se reintenta dentro de la tolerancia antes de registrarse.
+- Una decisión por ventana y fuente (`UNIQUE(source, slug)`), guardada en disco al instante: un reinicio no repite la compra. Si POLY no estaba abierto a la hora (pasada la tolerancia), esa ventana no se decide.
+- Los cambios de moneda, % o momento rigen desde la primera ventana que aún no llegó a su decisión; la pantalla dice cuál.
+- El piloto antiguo multipar de ≤0.7.0 (modos `edge`/`direction`/`late`, frenos) queda **apagado** al actualizar para no duplicar compras; su código y sus pruebas se conservan. El marcador y el modo de medición siguen igual. El piloto de prueba no usa los frenos: el objetivo es un intento por ventana.
+- El mínimo de 1 USDC es un supuesto prudente sobre el mínimo de Polymarket para compras a mercado; si cambia, es una constante (`PILOT_MIN_ORDER`).
+
+## D30 · Sin resolución no se inventa resultado; cuenta desglosada (2026-12-15)
+- Hasta 0.7.0, una posición sin resolución publicada a las 3 h se cerraba devolviendo el coste (pnl 0): un supuesto que parecía un resultado. Ahora la posición **sigue abierta** (el dinero sigue comprometido) y se vuelve a consultar con espera creciente (cada paso los primeros 15 min, cada minuto hasta 2 h, luego cada 10 min) y con el botón «Volver a verificar». En pantalla aparece «sin resolución todavía».
+- Las filas antiguas cerradas así (`sin_resolucion`) se cuentan aparte (`legacy_assumed`), no entran en el resultado realizado y se corrigen solas (saldo y movimiento) si la fuente publica el resultado oficial.
+- Ganada/perdida sólo con resultado oficial (`outcomePrices` 1/0 en Gamma con el mercado cerrado).
+- La tarjeta «Aportaste → ahora tienes» sumaba el coste de lo abierto al saldo, así que no reflejaba cambios de precio. Ahora: capital aportado, disponible, comprometido, valor estimado (venta simulada a los bids actuales con comisión, sólo si absorben toda la posición y la ventana sigue abierta), realizado, no realizado y total con %, marcando cuándo hay estimación. Lo no valorable no se pone a 0 ni al coste.
+
+## D31 · Up/Down sencillo (2026-12-15)
+- La pantalla principal responde sólo: qué moneda prueba, cuándo decide, cuánto usará, qué compró y por qué, cuánto ganó o perdió. Lo técnico (predicción detallada, libro, gráficos, compra manual, marcador) queda en «Vista técnica», plegada, sin cambios de lógica.
+- Eliminado sólo lo que era presentación del piloto antiguo: las tarjetas `Autopilot`, `ActivityFeed` y la `AccountCard` antigua del renderer. Los servicios que las alimentaban (`forward`, `paper`) siguen y están probados.
+- Historial con «Ver detalles de la decisión» (todos los campos guardados) y «Exportar historial» a CSV o JSON; el archivo se elige con el diálogo de Windows (por defecto en Documentos) y los datos viven en `%APPDATA%\POLY`, no junto al programa.
+

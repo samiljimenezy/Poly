@@ -80,7 +80,7 @@ describe('cuenta de dinero ficticio', () => {
 describe('POLY opera solo con dinero ficticio', () => {
   it('abre posiciones cuando recomienda, nunca deja saldo negativo y liquida', async () => {
     const { core, set } = await setup(T0);
-    core.forward.setConfig({ ...core.forward.config(), trade_mode: 'edge', max_daily_loss: '0', max_loss_streak: 0, min_edge: '0', stake: '10' }); // umbral 0 para forzar operaciones en el simulador
+    core.forward.setConfig({ ...core.forward.config(), auto_trade: true, trade_mode: 'edge', max_daily_loss: '0', max_loss_streak: 0, min_edge: '0', stake: '10' }); // umbral 0 para forzar operaciones en el simulador
     for (let t = T0; t <= T0 + 2 * 3600; t += 15) {
       set(t);
       await core.forward.tick();
@@ -126,7 +126,7 @@ describe('backtest con capital', () => {
 describe('piloto automático: modo seguir la predicción', () => {
   it('opera casi cada ventana, respeta precio máximo, registra cada decisión y cuadra las cuentas', async () => {
     const { core, set } = await setup(T0);
-    core.forward.setConfig({ ...core.forward.config(), trade_mode: 'direction', max_daily_loss: '0', max_loss_streak: 0, min_confidence: 0, max_entry_price: 0.99, stake: '10', pairs: ['btc:5m'] });
+    core.forward.setConfig({ ...core.forward.config(), auto_trade: true, trade_mode: 'direction', max_daily_loss: '0', max_loss_streak: 0, min_confidence: 0, max_entry_price: 0.99, stake: '10', pairs: ['btc:5m'] });
     for (let t = T0; t <= T0 + 2 * 3600; t += 15) {
       set(t);
       await core.forward.tick();
@@ -142,7 +142,7 @@ describe('piloto automático: modo seguir la predicción', () => {
     expect(new Decimal(core.paper.account().balance).minus(new Decimal(1000).plus(pnl).minus(openCost)).abs().lt('0.0001')).toBe(true);
     // Precio máximo: con 0,5 no compra nada más caro que 0,5
     const { core: c2, set: s2 } = await setup(T0);
-    c2.forward.setConfig({ ...c2.forward.config(), trade_mode: 'direction', max_daily_loss: '0', max_loss_streak: 0, min_confidence: 0, max_entry_price: 0.5, pairs: ['btc:5m'] });
+    c2.forward.setConfig({ ...c2.forward.config(), auto_trade: true, trade_mode: 'direction', max_daily_loss: '0', max_loss_streak: 0, min_confidence: 0, max_entry_price: 0.5, pairs: ['btc:5m'] });
     for (let t = T0; t <= T0 + 3600; t += 15) { s2(t); await c2.forward.tick(); }
     expect(c2.paper.positions({ limit: 500 }).every((p) => Number(p.avg_price) <= 0.5 + 0.06)).toBe(true); // recorre niveles: tolerancia de profundidad
     const sched = core.forward.schedule();

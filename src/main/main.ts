@@ -121,9 +121,10 @@ async function start() {
   createWindow();
   // Programador de predicciones automáticas (forward test). Sólo mientras la app está abierta.
   const fwTimer = setInterval(() => {
-    core?.forward.tick().then((r) => {
+    core?.tick().then((r) => {
       if (r.recorded || r.resolved || r.traded || r.measured) win?.webContents.send('poly:progress', { task: 'forward', done: r.recorded, total: r.resolved });
-    }).catch((e) => log('warn', `forward tick: ${(e as Error).message}`));
+      if (r.pilot.decided || r.pilot.synced) win?.webContents.send('poly:progress', { task: 'pilot', done: r.pilot.decided, total: r.pilot.synced });
+    }).catch((e) => log('warn', `tick: ${(e as Error).message}`));
   }, 5000);
   app.on('before-quit', () => clearInterval(fwTimer));
   app.on('activate', () => BrowserWindow.getAllWindows().length === 0 && createWindow());
@@ -230,6 +231,15 @@ async function handle(method: Method, a: any): Promise<unknown> { // eslint-disa
       const content = a.kind === 'json' ? JSON.stringify(c.data.exportAll(), null, 2) : c.data.csv(a.kind === 'csv-analyses' ? 'analyses' : a.kind === 'csv-measure' ? 'measure' : 'trades');
       fs.writeFileSync(r.filePath, a.kind === 'json' ? content : '﻿' + content, 'utf8');
       return r.filePath;
+    }
+    case 'pilot.export': {
+      const mode = c.pilot.exportRows()[0]?.data_mode ?? (c.ctx.provider.source === 'fixture-simulado' ? 'simulado' : 'real');
+      const def = `POLY-historial-piloto-${mode}-${new Date().toISOString().slice(0, 10)}.${a.format}`;
+      const r = await dialog.showSaveDialog(win!, { title: 'Exportar historial del piloto', defaultPath: path.join(app.getPath('documents'), def), filters: [{ name: a.format.toUpperCase(), extensions: [a.format] }] });
+      if (r.canceled || !r.filePath) return null;
+      const content = a.format === 'json' ? JSON.stringify(c.pilot.exportJson(APP_VERSION), null, 2) : '\uFEFF' + c.pilot.exportCsv();
+      fs.writeFileSync(r.filePath, content, 'utf8');
+      return { path: r.filePath, rows: c.pilot.exportRows().length };
     }
     case 'data.import': {
       const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'Exportación POLY', extensions: ['json'] }] });

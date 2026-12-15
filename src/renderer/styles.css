@@ -269,7 +269,7 @@ svg.chart { display: block; width: 100%; overflow: visible; }
 .fx { --pos: #3EE6A0; --neg: #FF5C7A; --glow: 0 0 0 1px rgba(66,198,214,.28), 0 0 18px rgba(66,198,214,.18); --glow-strong: 0 0 0 1px rgba(66,198,214,.6), 0 0 26px rgba(66,198,214,.45); }
 
 /* Fondo: orbes de luz que derivan lentamente */
-.fx .main-wrap { position: relative; isolation: isolate; overflow: hidden; }
+.fx .main-wrap { position: relative; isolation: isolate; overflow: hidden; overflow: clip; } /* clip: que el desplazamiento automático no pueda mover la vista de lado */
 html, body, .shell { overflow: hidden; }
 .fx .main-wrap::before, .fx .main-wrap::after {
   content: ''; position: absolute; z-index: -1; pointer-events: none; border-radius: 50%; filter: blur(70px); opacity: .5; will-change: transform;

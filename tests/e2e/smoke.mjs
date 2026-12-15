@@ -25,52 +25,83 @@ await win.waitForSelector('.rail');
 const shot = async (n) => win.screenshot({ path: path.join(shots, `${n}.png`) });
 const nav = async (label) => { await win.click(`.rail-btn:has-text("${label}")`); await win.waitForTimeout(500); };
 
-// Up/Down (pantalla de inicio)
+// Up/Down (pantalla de inicio): piloto de prueba
 await win.waitForSelector('h1:has-text("Up/Down")');
 ok('banner de datos simulados visible', await win.isVisible('.sim-banner'));
+await win.waitForSelector('button:has-text("PILOTO APAGADO")');
+ok('Piloto de prueba apagado por defecto', true);
+// Capital ficticio inicial: 10 USDC
+await win.click('button:has-text("Fijar capital inicial")');
+await win.fill('.modal input', '10');
+await win.click('.modal button:has-text("Confirmar")');
+await win.waitForSelector('.toast:has-text("Capital ficticio fijado en 10")');
+await win.waitForSelector('.outcome-card:has-text("Capital aportado"):has-text("10,00 USDC")');
+ok('Cuenta: capital aportado 10 USDC separado de ganancias', await win.isVisible('.outcome-card:has-text("Saldo disponible"):has-text("10,00 USDC")'));
+// Moneda, porcentaje y momento
+await win.selectOption('.card select.input', 'eth');
+await win.waitForSelector('.toast:has-text("Se aplica desde la ventana")');
+await win.click('.card button:has-text("25 %")');
+await win.waitForSelector('text=usaría hasta 2,50 USDC');
+ok('Piloto: ETH y 25 % ⇒ 2,50 USDC por compra', true);
+const secInput = win.locator('input[inputmode="numeric"]').nth(1);
+await secInput.fill('300');
+ok('Piloto: segundos fuera de rango se rechazan', await win.isVisible('text=Fuera de rango'));
+// Decidir en unos segundos: segundos = lo que queda de la ventana − 4 (si queda poco, esperar a la siguiente)
+let st = (await win.evaluate(() => window.poly.invoke('pilot.status'))).data;
+let left = st.window.end_sec - st.now_sec;
+if (left < 24) { await win.waitForTimeout((left + 1) * 1000); st = (await win.evaluate(() => window.poly.invoke('pilot.status'))).data; left = st.window.end_sec - st.now_sec; }
+const dec = Math.max(15, Math.min(280, Math.floor(left) - 4));
+await secInput.fill(String(dec));
+await secInput.press('Enter');
+await win.waitForTimeout(600);
+await win.click('button:has-text("PILOTO APAGADO")');
+await win.waitForSelector('button:has-text("PILOTO ENCENDIDO")');
+ok('Piloto encendido con cuenta atrás a la decisión y al cierre', (await win.isVisible('text=Próxima decisión')) && (await win.isVisible('text=Cierre de la ventana')));
+await shot('00-updown-piloto');
+await win.waitForSelector('.card:has-text("Historial del piloto") tbody tr', { timeout: 60000 });
+const hist = await win.locator('.card:has-text("Historial del piloto") tbody tr').first().innerText();
+ok('Piloto decidió solo en la ventana y lo registró', /ETH/.test(hist) && /(Compró|Sin compra)/.test(hist), hist.replace(/\s+/g, ' ').slice(0, 140));
+ok('Operación actual muestra qué compró y por qué', await win.isVisible('.card:has-text("Operación actual") :text("Compró")'));
+await win.waitForSelector('.outcome-card:has-text("En operaciones abiertas (1)")', { timeout: 15000 });
+ok('Cuenta: dinero comprometido en la operación abierta', true);
+await win.locator('.card:has-text("Historial del piloto") tbody tr').first().click();
+await win.waitForSelector('text=Decisión programada');
+ok('Historial: «Ver detalles de la decisión» con configuración, libro y motivo', (await win.isVisible('text=Libro usado')) && (await win.isVisible('text=Recomendación del analizador')));
+await shot('00c-historial-detalle');
+const exportPath = path.join(userData, 'historial-e2e.csv');
+await app.evaluate(({ dialog }, f) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: f }); }, exportPath);
+await win.click('button:has-text("Exportar historial (CSV)")');
+await win.waitForSelector('.toast:has-text("Historial exportado")');
+const csvHead = fs.readFileSync(exportPath, 'utf8').split('\r\n')[0];
+ok('Exportar historial a CSV', /decided_at_utc/.test(csvHead) && /requested_amount/.test(csvHead) && /analyzer_action/.test(csvHead));
+await win.click('button:has-text("PILOTO ENCENDIDO")');
+await win.waitForSelector('button:has-text("PILOTO APAGADO")');
+
+// Vista técnica (plegada): predicción detallada, mercado y compra manual
+await win.click('button:has-text("Vista técnica")');
 await win.waitForSelector('text=Price to beat (apertura)');
 await win.waitForSelector('text=Predicción de POLY');
 await win.waitForSelector('text=Marcador de POLY');
 const predTxt = await win.locator('.card:has-text("Predicción de POLY")').first().innerText();
-ok('Up/Down: POLY predice SUBE/BAJA con probabilidad y recomendación', /(SUBE|BAJA)/.test(predTxt) && /(COMPRAR UP|COMPRAR DOWN|NO OPERAR)/.test(predTxt), predTxt.split('\n').slice(0, 3).join(' | '));
+ok('Vista técnica: POLY predice SUBE/BAJA con probabilidad y recomendación', /(SUBE|BAJA)/.test(predTxt) && /(COMPRAR UP|COMPRAR DOWN|NO OPERAR)/.test(predTxt), predTxt.split('\n').slice(0, 3).join(' | '));
 await win.waitForSelector('button:has-text("Analizar Up manualmente")');
-// Piloto automático
-await win.waitForSelector('button:has-text("PILOTO ON")');
-ok('Piloto automático encendido por defecto con cuenta atrás', await win.isVisible('text=próxima decisión'));
-await win.click('button:has-text("PILOTO ON")');
-await win.waitForSelector('button:has-text("PILOTO OFF")');
-await win.click('button:has-text("PILOTO OFF")');
-await win.waitForSelector('button:has-text("PILOTO ON")');
-ok('Piloto automático: apagar y encender', true);
-await win.click('button:has-text("Ajustes del piloto")');
-ok('Piloto: modo último minuto por defecto con frenos visibles', (await win.isVisible('text=Modo: último minuto')) && (await win.isVisible('text=Frenos · hoy')));
-await win.click('.seg button:has-text("Seguir la predicción")');
-await win.waitForSelector('text=Modo: seguir la predicción');
-ok('Piloto: cambiar a modo seguir la predicción', true);
-await win.click('button:has-text("Cerrar ajustes")');
-ok('Registro del piloto visible', await win.isVisible('text=Registro del piloto automático'));
-// Dinero ficticio
-await win.waitForSelector('text=Cuenta ficticia');
-ok('Cuenta muestra aporte → ahora → ganancia %', await win.isVisible('text=Ganancia sobre tu aporte') && await win.isVisible('text=Aportaste'));
 const balSel = '.outcome-card:has-text("Saldo disponible") b';
-const bal0 = await win.locator(balSel).first().innerText();
-ok('Cuenta ficticia con saldo inicial', bal0.includes('1000') || bal0.includes('1.000'), bal0.replace(/\s+/g, ' '));
-await win.click('button.buy-up');
-await win.waitForSelector('.toast:has-text("Compraste Up")');
-await win.waitForSelector('tr:has(button:has-text("Vender"))');
-await win.waitForTimeout(5600);
-const bal1 = await win.locator(balSel).first().innerText();
-ok('Comprar Up descuenta el coste del saldo ficticio', bal1 !== bal0, `${bal0.replace(/\s+/g, ' ')} → ${bal1.replace(/\s+/g, ' ')}`);
-await win.waitForTimeout(900);
-await shot('00a-updown-posicion');
-await win.click('tr:has(button:has-text("Vender")) button:has-text("Vender")');
-await win.waitForSelector('.toast:has-text("Vendida")');
-ok('Vender la posición ficticia al bid', true);
 await win.click('button:has-text("Añadir")');
 await win.fill('.modal input', '250');
 await win.click('.modal button:has-text("Confirmar")');
 await win.waitForSelector('.toast:has-text("Fondos ficticios añadidos")');
 ok('Añadir fondos ficticios', true);
+await win.waitForTimeout(600);
+const bal0 = await win.locator(balSel).first().innerText();
+await win.click('button.buy-up');
+await win.waitForSelector('.toast:has-text("Compraste Up")');
+await win.waitForSelector('tr:has(button:has-text("Vender"))');
+await win.waitForTimeout(8600);
+const bal1 = await win.locator(balSel).first().innerText();
+ok('Compra manual descuenta el coste del saldo ficticio', bal1 !== bal0, `${bal0.replace(/\s+/g, ' ')} → ${bal1.replace(/\s+/g, ' ')}`);
+await win.click('tr:has(button:has-text("Vender")) button:has-text("Vender")');
+await win.waitForSelector('.toast:has-text("Vendida")');
+ok('Vender la posición ficticia al bid', true);
 ok('Up/Down: ventana actual con price to beat y libro', (await win.locator('.outcome-card .big.acc').first().innerText()).trim() !== '—');
 const prevRows = await win.locator('.card:has-text("Ventanas anteriores") tbody tr').count();
 ok('Up/Down: historial de ventanas resueltas', prevRows > 0, `${prevRows} ventanas`);

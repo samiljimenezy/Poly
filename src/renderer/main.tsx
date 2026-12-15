@@ -5,7 +5,7 @@ import { utc } from './format';
 import { Icon, ToastHost } from './ui';
 import type { AppInfo } from '../shared/contracts';
 import { Overview } from './screens/Overview';
-import { UpDown } from './screens/UpDown';
+import { UpDown } from './screens/Pilot';
 import { Markets } from './screens/Markets';
 import { Detail } from './screens/Detail';
 import { Analyzer } from './screens/Analyzer';

@@ -17,6 +17,7 @@ import { UpDownService } from './updown';
 import { ForwardTester } from './forward';
 import { PaperService } from './paper';
 import { MeasureService } from './measure';
+import { PilotService } from './pilot';
 
 export interface CoreOptions {
   db: Db;
@@ -43,6 +44,8 @@ export function createCore(o: CoreOptions) {
   const paper = new PaperService(ctx);
   const measure = new MeasureService(ctx);
   const forward = new ForwardTester(ctx, paper, measure);
+  const pilot = new PilotService(ctx, paper, forward);
+  pilot.init();
   const data = new DataService(ctx);
   const updates = new UpdateService(new NoRemoteChannel(), o.appVersion);
   const status = { last_ok_utc: null as string | null, last_error: null as string | null, last_error_utc: null as string | null };
@@ -112,6 +115,12 @@ export function createCore(o: CoreOptions) {
     'ms.start': (a) => measure.start(a),
     'ms.stop': () => measure.stop(),
     'ms.report': (a) => measure.report(a.checkpoint, a.run_id),
+    'pilot.status': () => pilot.status(),
+    'pilot.setConfig': (a) => pilot.setConfig(a),
+    'pilot.history': (a) => pilot.history({ limit: a?.limit ?? 50 }),
+    'pilot.tick': () => pilot.tick(),
+    'pilot.recheck': async () => { paper.recheckNow(); await paper.settle(); return { synced: pilot.sync() }; },
+    'paper.view': () => track(paper.view()),
     'paper.summary': () => paper.summary(),
     'paper.deposit': (a) => paper.deposit(a.amount),
     'paper.withdraw': (a) => paper.withdraw(a.amount),
@@ -161,7 +170,13 @@ export function createCore(o: CoreOptions) {
   };
 
   return {
-    ctx, markets, journal, backtest, updown, forward, paper, data, updates, status, handlers,
+    ctx, markets, journal, backtest, updown, forward, pilot, paper, data, updates, status, handlers,
+    /** Un paso del programador: marcador/medición y piloto de prueba en paralelo (cada uno con su propio cerrojo). */
+    async tick() {
+      const [fw, pl] = await Promise.all([forward.tick(), pilot.tick()]);
+      // La liquidación ocurre en forward.tick (en paralelo): se copia al registro del piloto al terminar ambos.
+      return { ...fw, pilot: { ...pl, synced: pl.synced + pilot.sync() } };
+    },
     setProvider(p: MarketProvider) {
       ctx.provider = p;
       markets.lastViews.clear();

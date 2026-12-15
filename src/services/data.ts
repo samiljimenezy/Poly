@@ -3,9 +3,9 @@ import { LATEST_SCHEMA_VERSION } from '../storage/migrations';
 import type { ServiceContext } from './context';
 import { nowIso } from './context';
 
-export const EXPORT_TABLES = ['watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'measure_runs', 'measure_checks', 'settings'] as const;
+export const EXPORT_TABLES = ['watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'measure_runs', 'measure_checks', 'pilot_decisions', 'settings'] as const;
 // Orden de inserción respetando claves foráneas.
-const IMPORT_ORDER = ['settings', 'watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'measure_runs', 'measure_checks'] as const;
+const IMPORT_ORDER = ['settings', 'watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'measure_runs', 'measure_checks', 'pilot_decisions'] as const;
 
 export interface ExportBundle {
   format: 'poly-export';
