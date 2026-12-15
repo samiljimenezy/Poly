@@ -6,7 +6,7 @@
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.13.0';
+export const CONTRACT_VERSION = '1.14.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -543,4 +543,64 @@ export interface LabRunSummary {
   checkpoints: LabCheckpointResult[];
   model_id: string | null;
   notes: string[];
+}
+
+// ─────────────────────────── Recolector de señales en vivo (1.14.0, esquema v9) ───────────────────────────
+
+export interface CollectorConfig {
+  /** Grabar señales de BTC, ETH y SOL en cada momento de cada ventana mientras POLY esté abierto. */
+  enabled: boolean;
+  /** Al cerrar la ventana, POLY sigue en la bandeja de Windows (junto al reloj). */
+  tray: boolean;
+  /** Evitar que el equipo se suspenda mientras recolecta. */
+  keep_awake: boolean;
+  /** Abrir POLY minimizado al iniciar Windows. */
+  start_with_windows: boolean;
+}
+export type HealthState = 'verde' | 'amarillo' | 'rojo' | 'apagado';
+export interface SourceHealth { key: string; label: string; state: HealthState; last_ok_utc: string | null; error: string | null }
+export interface LiveSignalExtra {
+  book_imbalance: number | null;
+  funding_rate: number | null;
+  mark_basis_bps: number | null;
+  oi_change_5m_pct: number | null;
+  liq_long_5m_usd: number | null;
+  liq_short_5m_usd: number | null;
+  coinbase_premium_bps: number | null;
+  chainlink_basis_bps: number | null;
+  news_active: number;
+  calendar_event: number;
+}
+/** Una fila de aprendizaje grabada en vivo (mismas señales que la historia + extras sólo disponibles en vivo). */
+export interface LiveSignalRow {
+  asset: LabAsset;
+  slug: string;
+  start: number;
+  left: number;
+  t: number;
+  p_base: number;
+  x: (number | null)[];
+  extra: LiveSignalExtra;
+  /** Precio medio de Up en Polymarket en ese instante (probabilidad del mercado), si había libro. */
+  market_p_up: number | null;
+  /** Pronóstico de POLY en ese instante (0.13.0+), si había modelo. */
+  p_model: number | null;
+  /** 1 = ganó SUBE. null mientras no se conozca. */
+  y: 0 | 1 | null;
+  /** true = resultado oficial de Polymarket; false = reconstruido con Binance (Polymarket no publicó a tiempo). */
+  official: boolean;
+  move_bps: number | null;
+}
+export interface CollectorStatus {
+  data_mode: 'simulado' | 'real';
+  config: CollectorConfig;
+  sources: SourceHealth[];
+  rows_today: number;
+  rows_total: number;
+  live_days: number;
+  pending: number;
+  last_row_utc: string | null;
+  news: { active: boolean; reason: string | null; until_utc: string | null; headlines: { time_utc: string; title: string; source: string }[] };
+  calendar: { active: { time_utc: string; title: string } | null; next: { time_utc: string; title: string } | null };
+  basis: { asset: LabAsset; chainlink_basis_bps: number | null }[];
 }

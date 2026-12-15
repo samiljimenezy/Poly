@@ -150,6 +150,8 @@ export const schemas = {
   'lab.getRun': z.object({ id }),
   'lab.clear': z.undefined().optional(),
   'lab.export': z.object({ id, format: z.enum(['csv', 'json']) }),
+  'collector.status': z.undefined().optional(),
+  'collector.setConfig': z.object({ enabled: z.boolean().optional(), tray: z.boolean().optional(), keep_awake: z.boolean().optional(), start_with_windows: z.boolean().optional() }).strict(),
   'paper.summary': z.undefined().optional(),
   'paper.deposit': z.object({ amount: z.string().max(20) }),
   'paper.withdraw': z.object({ amount: z.string().max(20) }),

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { LabAsset, LabCheckpointResult, LabRunSummary, LabStatus } from '../../shared/contracts';
+import type { CollectorConfig, CollectorStatus, LabAsset, LabCheckpointResult, LabRunSummary, LabStatus } from '../../shared/contracts';
 import { call } from '../api';
 import { num, pct, utc } from '../format';
 import { Badge, Card, Empty, Field, Icon, Notice, PageHeader, Reliability, useToast } from '../ui';
@@ -72,6 +72,62 @@ function Detail({ c }: { c: LabCheckpointResult }) {
   );
 }
 
+const DOT: Record<string, string> = { verde: 'var(--pos)', amarillo: 'var(--warn)', rojo: 'var(--neg)', apagado: 'var(--line-2)' };
+
+function Collector() {
+  const toast = useToast();
+  const [st, setSt] = useState<CollectorStatus | null>(null);
+  const load = () => { call<CollectorStatus>('collector.status').then(setSt).catch(() => {}); };
+  useEffect(() => { load(); const t = setInterval(load, 3000); return () => clearInterval(t); }, []);
+  const set = async (patch: Partial<CollectorConfig>) => {
+    try { setSt(await call<CollectorStatus>('collector.setConfig', patch)); toast('Guardado.'); } catch (e) { toast((e as Error).message, true); }
+  };
+  if (!st) return null;
+  const green = st.sources.filter((s) => s.state === 'verde').length;
+  const Toggle = ({ k, label }: { k: keyof CollectorConfig; label: string }) => (
+    <label class="row" style={{ gap: 8, alignItems: 'center' }}>
+      <input type="checkbox" checked={st.config[k]} onChange={(e) => set({ [k]: (e.target as HTMLInputElement).checked })} />
+      <span class="small">{label}</span>
+    </label>
+  );
+  return (
+    <Card title="Recolector en vivo" sub="Graba las señales de BTC, ETH y SOL en 6 momentos de cada ventana y el resultado oficial: los datos propios con los que aprende el pronóstico."
+      right={<Badge tone={!st.config.enabled ? undefined : green >= st.sources.length - 2 ? 'pos' : 'warn'}>{st.config.enabled ? `${green}/${st.sources.length} fuentes en verde` : 'Apagado'}</Badge>}>
+      <div class="grid" style={{ gridTemplateColumns: 'minmax(0, 1.2fr) minmax(260px, 1fr)', alignItems: 'start' }} data-testid="collector">
+        <div>
+          <table class="tbl">
+            <tbody>{st.sources.map((s) => (
+              <tr key={s.key} title={s.error ?? ''}>
+                <td><span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 9, background: DOT[s.state], marginRight: 8 }} />{s.label}</td>
+                <td class="tiny dim">{s.state === 'apagado' ? 'apagado' : s.last_ok_utc ? `último dato ${utc(s.last_ok_utc, false)}` : 'sin datos aún'}{s.error ? ` · ${s.error.slice(0, 60)}` : ''}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+          {st.data_mode === 'simulado' && <div class="tiny dim mt">Modo demostración: las señales son simuladas.</div>}
+        </div>
+        <div class="stack" style={{ gap: 10 }}>
+          <div class="grid g3" style={{ gap: 8 }}>
+            <div class="outcome-card"><span class="tiny dim">Filas hoy</span><b>{st.rows_today}</b></div>
+            <div class="outcome-card"><span class="tiny dim">Filas en total</span><b>{st.rows_total}</b></div>
+            <div class="outcome-card"><span class="tiny dim">Esperando resultado</span><b>{st.pending}</b></div>
+          </div>
+          <div class="tiny dim">{st.live_days} día{st.live_days === 1 ? '' : 's'} con datos propios. Meta de la Fase 2: 7 días y más de 1500 ventanas con resultado oficial.</div>
+          <Toggle k="enabled" label="Recolectar mientras POLY esté abierto" />
+          <Toggle k="tray" label="Al cerrar la ventana, seguir en la bandeja (junto al reloj)" />
+          <Toggle k="keep_awake" label="Evitar que el equipo se suspenda mientras recolecta" />
+          <Toggle k="start_with_windows" label="Abrir POLY al iniciar Windows (minimizado)" />
+          <div class={`small ${st.news.active ? 'neg' : ''}`}>
+            <b>Modo noticia:</b> {st.news.active ? `ACTIVO (${st.news.reason}) hasta ${utc(st.news.until_utc, false)}: precaución.` : 'tranquilo.'}
+          </div>
+          <div class="small"><b>Calendario:</b> {st.calendar.active ? `en curso: ${st.calendar.active.title}` : st.calendar.next ? `próximo ${st.calendar.next.title} · ${utc(st.calendar.next.time_utc)}` : 'sin eventos de EE. UU. de impacto alto esta semana.'}</div>
+          {st.news.headlines.length > 0 && <ul class="tiny dim" style={{ margin: 0, paddingLeft: 16 }}>{st.news.headlines.slice(0, 3).map((h) => <li key={h.title}>{utc(h.time_utc, false)} · {h.source}: {h.title}</li>)}</ul>}
+          {st.basis.some((b) => b.chainlink_basis_bps !== null) && <div class="tiny dim">Chainlink − Binance: {st.basis.filter((b) => b.chainlink_basis_bps !== null).map((b) => `${b.asset.toUpperCase()} ${num(b.chainlink_basis_bps!, 1)} pb`).join(' · ')}</div>}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 export function Lab() {
   const toast = useToast();
   const [st, setSt] = useState<LabStatus | null>(null);
@@ -128,6 +184,7 @@ export function Lab() {
     <div class="stack" style={{ gap: 16 }}>
       <PageHeader title="Laboratorio" sub="¿Algún modelo predice las ventanas de 5 min mejor que el actual? Se prueba con historia pública de Binance, siempre en días que el modelo no vio." />
       {error && <Notice tone="neg">{error}</Notice>}
+      <Collector />
       {st?.data_mode === 'simulado' && <Notice tone="warn">Modo demostración: la historia es SIMULADA (no viene de Binance). Sirve para ver cómo funciona el Laboratorio, no dice nada del mercado real.</Notice>}
 
       <div class="grid" style={{ gridTemplateColumns: 'minmax(0, 1.1fr) minmax(300px, 1fr)', alignItems: 'start' }}>

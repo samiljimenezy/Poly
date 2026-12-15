@@ -221,3 +221,11 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 ## D38 · El piloto pasa a «sólo con ventaja» por defecto (2026-12-15, 0.11.0, contrato 1.13.0)
 - Estrategia `ventaja`: evalúa los DOS lados al precio real recorriendo el libro con el importe decidido (comisión incluida) y compra el de mayor ventaja si ≥ `min_edge_pts` (3 por defecto) y el precio medio ≤ `max_price` (0,90). Desde el momento de decisión sigue mirando cada paso y compra en el primer momento con ventaja; si no aparece, «intento sin compra» con el motivo.
 - «Comprar siempre» (comportamiento 0.9.1) queda como opción para pruebas. Quien actualiza desde ≤ 0.10.0 pasa a `ventaja` con un aviso que puede cerrar (D33 usa el mismo mecanismo).
+
+## D39 · Recolector de señales en vivo (2026-12-15, 0.12.0, contrato 1.14.0, esquema v9)
+- Fase 2. Para BTC, ETH y SOL, mientras POLY está abierto: búfer de 2 h de velas de 1 s del contado (las MISMAS que la historia, por `/api/v3/klines?interval=1s`) y de 1 min de futuros; en cada momento medido se graban las señales de la fábrica común + extras sólo disponibles en vivo (libro top-5 de Binance, financiamiento y precio de marca, interés abierto, liquidaciones, Coinbase, Chainlink, noticias, calendario) + la probabilidad de Polymarket en ese instante.
+- Consulta por petición en cada momento (no sockets permanentes) salvo liquidaciones (socket público de futuros) y Chainlink (RTDS ya existente). Más simple y se reanuda solo.
+- Filas pendientes en SQLite (`signal_pending`, sobreviven a reinicios); completas, en `<datos>/lab/<modo>/vivo/<moneda>/<día>.json.gz`. Resultado OFICIAL de Polymarket; si no se publica en 3 h, el reconstruido con Binance, marcado `official: false`.
+- Calendario: JSON semanal público de Forex Factory (fuente no oficial), sólo EE. UU. impacto alto; ventana de −5 a +30 min. Titulares: RSS públicos (sólo título y hora). «Modo noticia»: ≥ 3 titulares de cripto en 15 min o un movimiento de ≥ 4 desviaciones en 1 min; dura 10 min.
+- Modo recolector: bandeja junto al reloj (cerrar la ventana la oculta), `powerSaveBlocker('prevent-app-suspension')`, inicio con Windows (`--recolector`, oculto). Todo configurable; sin servidor 24/7 (D2): sólo mientras el equipo y POLY estén encendidos.
+- «Borrar historia» del Laboratorio no borra las filas en vivo (no se pueden volver a descargar).

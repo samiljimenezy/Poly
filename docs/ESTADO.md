@@ -1,6 +1,17 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.11.0 (esquema SQLite v8, contrato 1.13.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.12.0 (esquema SQLite v9, contrato 1.14.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.12.0 — Fase 2 «Recolector de señales» (D39)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Búfer de 2 h por moneda (1 s contado, 1 min futuros) y grabación de las señales en los 6 momentos de cada ventana, con la probabilidad de Polymarket de ese instante | ✅ con señales simuladas · ⏳ sin probar contra Binance/Coinbase reales (este entorno no llega) | `tests/recorder.test.ts` |
+| Resultado oficial al cerrar (o Binance marcado si no se publica en 3 h); pendientes sobreviven a reinicios (v9) | ✅ | `tests/recorder.test.ts` |
+| Extras en vivo: libro top-5, financiamiento, interés abierto, liquidaciones, Coinbase, Chainlink | ✅ código · ⏳ sin probar con las APIs reales | `src/connectors/signals.ts` |
+| Calendario económico y «modo noticia» (RSS + movimiento brusco) | ✅ | `tests/recorder.test.ts` |
+| Modo recolector: bandeja, sin suspensión, inicio con Windows; salud por fuente en el Laboratorio | ✅ código · ⏳ bandeja e inicio con Windows sólo verificables en Windows | E2E (tarjeta) |
+| Condición de la fase (7 días, > 1500 ventanas oficiales) | ⏳ se cumple con POLY abierto en el PC del usuario | contador en la tarjeta |
 
 ## Novedades 0.11.0 — Fase 1 «Laboratorio» (D37, D38)
 

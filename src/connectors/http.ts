@@ -72,7 +72,12 @@ export class HttpClient {
     return this.requestJson<T>('POST', url, JSON.stringify(body));
   }
 
-  private async requestJson<T>(method: string, url: string, body?: string): Promise<T> {
+  /** Texto plano (RSS/XML). Mismos reintentos y límites que JSON. */
+  async getText(url: string): Promise<string> {
+    return this.requestJson<string>('GET', url, undefined, true);
+  }
+
+  private async requestJson<T>(method: string, url: string, body?: string, asText = false): Promise<T> {
     const host = new URL(url).host;
     let attempt = 0;
     let lastErr: ConnectorError | undefined;
@@ -83,7 +88,7 @@ export class HttpClient {
       try {
         const res = await this.fetchImpl(url, {
           method,
-          headers: { accept: 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) },
+          headers: { 'user-agent': 'POLY/1 (personal, read-only)', accept: asText ? 'application/rss+xml, application/xml, text/xml, */*' : 'application/json', ...(body ? { 'content-type': 'application/json' } : {}) },
           body,
           signal: ctrl.signal,
         });
@@ -108,6 +113,7 @@ export class HttpClient {
           }
           throw err;
         }
+        if (asText) return text as T;
         try {
           return JSON.parse(text) as T;
         } catch {

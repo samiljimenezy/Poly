@@ -56,6 +56,13 @@ Verificado el **2026-12-13** en la documentación oficial (`docs.polymarket.com`
 | Gamma | `GET /events/slug/{slug}` | ventanas Up/Down (actual, siguiente, anteriores, dataset) | 5 s abierta · 1 h resuelta |
 | Binance (historia) | `GET https://data.binance.vision/data/spot/daily/klines/{SYM}/1s/{SYM}-1s-{AAAA-MM-DD}.zip` y `.CHECKSUM` | velas de 1 s del contado, un archivo por día (Laboratorio, 0.11.0) | se procesa y se borra |
 | Binance (historia) | `GET https://data.binance.vision/data/futures/um/daily/klines/{SYM}/1m/{SYM}-1m-{AAAA-MM-DD}.zip` y `.CHECKSUM` | velas de 1 min de futuros USD-M (opcional) | se procesa y se borra |
+| Binance (vivo, 0.12.0) | `GET https://api.binance.com/api/v3/klines?interval=1s` (espejo `data-api.binance.vision`) | velas de 1 s cerradas desde la última recibida | — |
+| Binance (vivo) | `GET /api/v3/depth?limit=5` | libro top-5 en cada momento medido | — |
+| Binance futuros (vivo) | `GET https://fapi.binance.com/fapi/v1/klines?interval=1m`, `/fapi/v1/premiumIndex`, `/fapi/v1/openInterest` | velas 1 min, marca y financiamiento, interés abierto | — |
+| Binance futuros (vivo) | `wss://fstream.binance.com/ws/!forceOrder@arr` | liquidaciones (sólo lectura) | 15 min en memoria |
+| Coinbase Exchange | `GET https://api.exchange.coinbase.com/products/{BTC-USD}/ticker` | último precio | — |
+| Forex Factory (no oficial) | `GET https://nfs.faireconomy.media/ff_calendar_thisweek.json` | calendario semanal; sólo USD impacto alto | 6 h |
+| RSS | CoinDesk `/arc/outboundfeeds/rss/`, Cointelegraph `/rss`, The Block `/rss.xml` | título y hora | 2 min |
 | Binance | `GET /api/v3/klines` | `symbol`, `interval=1m`, `startTime`, `endTime`, `limit=1000` (referencia) | 10 s |
 
 ## Semántica importante

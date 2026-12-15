@@ -27,6 +27,8 @@ import path from 'node:path';
 import { BinanceHistorySource, SimulatedHistorySource, type BinaryFetch } from '../connectors/binanceHistory';
 import { LabStore } from '../storage/labStore';
 import { LabService } from './lab';
+import { SimulatedSignalSource, type LiquidationFeed, type SignalSource } from '../connectors/signals';
+import { SignalRecorder } from './recorder';
 
 export interface CoreOptions {
   db: Db;
@@ -43,6 +45,10 @@ export interface CoreOptions {
   labDir?: string;
   /** Descarga binaria para la historia pública de Binance. Sin ella, el Laboratorio real no puede descargar. */
   historyFetch?: BinaryFetch;
+  /** Señales públicas en vivo (Binance, Coinbase, RSS, calendario). Sin ella, el recolector real no consulta nada. */
+  signals?: SignalSource;
+  /** Liquidaciones de futuros (socket público). */
+  liquidations?: LiquidationFeed;
 }
 
 export function createCore(o: CoreOptions) {
@@ -65,7 +71,10 @@ export function createCore(o: CoreOptions) {
   const live = new LiveService(ctx, o.feed, o.marketFeed);
   const simHistory = new SimulatedHistorySource();
   const realHistory = new BinanceHistorySource(o.historyFetch ?? (async () => { throw new Error('descarga de historia no disponible en este entorno'); }));
-  const lab = new LabService(ctx, new LabStore(o.labDir ?? path.join(os.tmpdir(), `poly-lab-${process.pid}`)), () => (ctx.provider.source === 'fixture-simulado' ? simHistory : realHistory), (d, t) => o.onProgress?.('lab', d, t));
+  const labStore = new LabStore(o.labDir ?? path.join(os.tmpdir(), `poly-lab-${process.pid}`));
+  const simSignals = new SimulatedSignalSource(() => ctx.provider.nowSec());
+  const recorder = new SignalRecorder(ctx, labStore, () => (ctx.provider.source === 'fixture-simulado' ? simSignals : o.signals ?? simSignals), o.feed, o.liquidations);
+  const lab = new LabService(ctx, labStore, () => (ctx.provider.source === 'fixture-simulado' ? simHistory : realHistory), (d, t) => o.onProgress?.('lab', d, t));
   pilot.init();
   pilot.init082();
   pilot.init0110();
@@ -162,6 +171,8 @@ export function createCore(o: CoreOptions) {
     'lab.runs': (a) => lab.runs(a?.limit ?? 20),
     'lab.getRun': (a) => lab.getRun(a.id),
     'lab.clear': () => lab.clearData(),
+    'collector.status': () => recorder.status(),
+    'collector.setConfig': (a) => { recorder.setConfig(a); return recorder.status(); },
     'paper.summary': () => paper.summary(),
     'paper.deposit': (a) => paper.deposit(a.amount),
     'paper.withdraw': (a) => paper.withdraw(a.amount),
@@ -211,12 +222,12 @@ export function createCore(o: CoreOptions) {
   };
 
   return {
-    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, paper, data, updates, status, handlers,
+    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, recorder, paper, data, updates, status, handlers,
     /** Un paso del programador: marcador/medición y piloto de prueba en paralelo (cada uno con su propio cerrojo). */
     async tick() {
-      const [fw, pl] = await Promise.all([forward.tick(), pilot.tick()]);
+      const [fw, pl, rc] = await Promise.all([forward.tick(), pilot.tick(), recorder.tick().catch((e) => { ctx.log('warn', `recolector: ${(e as Error).message}`); return { recorded: 0, resolved: 0 }; })]);
       // La liquidación ocurre en forward.tick (en paralelo): se copia al registro del piloto al terminar ambos.
-      return { ...fw, pilot: { ...pl, synced: pl.synced + pilot.sync() } };
+      return { ...fw, pilot: { ...pl, synced: pl.synced + pilot.sync() }, recorder: rc };
     },
     setProvider(p: MarketProvider) {
       ctx.provider = p;

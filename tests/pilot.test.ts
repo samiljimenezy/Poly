@@ -63,6 +63,7 @@ async function setup(opts: { file?: string; clk?: { t: number }; provider?: Scri
   const db = await Db.open({ filePath: opts.file ?? null });
   const core = createCore({ db, provider, appVersion: 'test', now: () => new Date(clk.t * 1000) });
   core.forward.setConfig({ ...core.forward.config(), enabled: false, pairs: [] }); // aislar: sólo el piloto
+  core.recorder.setConfig({ enabled: false });
   if (!opts.file) core.pilot.setConfig({ decision_seconds: 60, strategy: 'siempre' }); // las pruebas usan 60 s y «comprar siempre» salvo que digan otra cosa
   /** Lleva el reloj a `s` segundos antes del cierre de la ventana `w` (0 = la que empieza en T0) y ejecuta un paso. */
   const at = async (s: number, w = 0) => { clk.t = T0 + 300 * (w + 1) - s; return core.tick(); };

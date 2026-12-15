@@ -58,6 +58,36 @@ export class LabStore {
     return fs.readdirSync(d).filter((f) => /^\d{4}-\d{2}-\d{2}\.json\.gz$/.test(f)).map((f) => f.slice(0, 10)).sort();
   }
 
+  /** Filas grabadas en vivo (ya con resultado), por moneda y día de inicio de ventana. */
+  appendLive(simulated: boolean, asset: string, day: string, rows: unknown[]) {
+    const d = path.join(this.dir(simulated), 'vivo', asset);
+    fs.mkdirSync(d, { recursive: true });
+    const f = path.join(d, `${day}.json.gz`);
+    const cur = this.readLive(simulated, asset, day);
+    const next = { v: 1, asset, day, simulated, rows: [...cur, ...rows] };
+    const tmp = `${f}.tmp`;
+    fs.writeFileSync(tmp, zlib.gzipSync(Buffer.from(JSON.stringify(next))));
+    fs.renameSync(tmp, f);
+    return next.rows.length;
+  }
+
+  readLive<T = unknown>(simulated: boolean, asset: string, day: string): T[] {
+    const f = path.join(this.dir(simulated), 'vivo', asset, `${day}.json.gz`);
+    if (!fs.existsSync(f)) return [];
+    try {
+      const r = JSON.parse(zlib.gunzipSync(fs.readFileSync(f)).toString('utf8')) as { v: number; rows: T[] };
+      return r.v === 1 && Array.isArray(r.rows) ? r.rows : [];
+    } catch {
+      return [];
+    }
+  }
+
+  liveDays(simulated: boolean, asset: string): string[] {
+    const d = path.join(this.dir(simulated), 'vivo', asset);
+    if (!fs.existsSync(d)) return [];
+    return fs.readdirSync(d).filter((f) => /^\d{4}-\d{2}-\d{2}\.json\.gz$/.test(f)).map((f) => f.slice(0, 10)).sort();
+  }
+
   bytes(): number {
     let total = 0;
     const walk = (d: string) => {
@@ -72,7 +102,8 @@ export class LabStore {
     return total;
   }
 
+  /** Borra la historia procesada (no las filas grabadas en vivo, que no se pueden volver a descargar). */
   clear(simulated: boolean) {
-    fs.rmSync(this.dir(simulated), { recursive: true, force: true });
+    for (const a of ['btc', 'eth', 'sol']) fs.rmSync(this.dir(simulated, a), { recursive: true, force: true });
   }
 }

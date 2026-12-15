@@ -399,6 +399,25 @@ CREATE TABLE models (
 CREATE INDEX idx_models_active ON models(kind, data_mode, active);
 `,
   },
+  {
+    version: 9,
+    name: 'recolector_en_vivo',
+    sql: `
+CREATE TABLE signal_pending (
+  id TEXT PRIMARY KEY,
+  data_mode TEXT NOT NULL CHECK (data_mode IN ('simulado','real')),
+  asset TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  window_start INTEGER NOT NULL,
+  seconds_left INTEGER NOT NULL,
+  created_at_utc TEXT NOT NULL,
+  last_check_utc TEXT,
+  row TEXT NOT NULL,
+  UNIQUE (data_mode, asset, window_start, seconds_left)
+);
+CREATE INDEX idx_signal_pending_window ON signal_pending(data_mode, window_start);
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

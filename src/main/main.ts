@@ -2,7 +2,7 @@
  * Proceso principal de Electron. Responsabilidades: ventana segura, base de datos en userData,
  * validación IPC, diálogos del sistema y ciclo de vida. La lógica vive en src/services.
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerSaveBlocker, session, shell, Tray } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -21,6 +21,8 @@ import { schemas, type Method } from './ipc-schemas';
 import { inspectInstaller, scanInstallers } from '../updates/localInstaller';
 import { RtdsPriceFeed } from '../connectors/rtds';
 import { ClobMarketFeed } from '../connectors/clobws';
+import { LiquidationFeed, PublicSignalSource } from '../connectors/signals';
+import type { CollectorConfig } from '../shared/contracts';
 
 declare const __APP_VERSION__: string;
 declare const __BUILD_DATE__: string;
@@ -42,6 +44,11 @@ const log = createLogger(path.join(dataDir, 'logs'));
 let core: Core | null = null;
 let db: Db | null = null;
 let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let quitting = false;
+let awakeId: number | null = null;
+/** Arrancado por Windows al iniciar sesión: empieza oculto en la bandeja. */
+const startHidden = process.argv.includes('--recolector');
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -142,7 +149,11 @@ async function start() {
   const feed = new RtdsPriceFeed({ log: (m) => log('warn', m) });
   // Libro y operaciones en tiempo real (canal público de mercado del CLOB).
   const marketFeed = new ClobMarketFeed({ log: (m) => log('warn', m) });
-  app.on('before-quit', () => { feed.close(); marketFeed.close(); });
+  const liquidations = new LiquidationFeed();
+  app.on('before-quit', () => { quitting = true; feed.close(); marketFeed.close(); liquidations.close(); });
+  const signalHttp = process.env.POLY_SIMULATE_OFFLINE === '1'
+    ? new HttpClient((async () => { throw new TypeError('fetch failed (red desactivada para pruebas)'); }) as never, { maxRetries: 0 })
+    : new HttpClient(globalThis.fetch as never, { log: (m) => log('warn', m), maxRetries: 1, timeoutMs: 8000 });
   core = createCore({
     db,
     provider: new FixtureProvider(),
@@ -151,6 +162,8 @@ async function start() {
     feed,
     marketFeed,
     labDir: path.join(dataDir, 'lab'),
+    signals: new PublicSignalSource(signalHttp),
+    liquidations,
     historyFetch: process.env.POLY_SIMULATE_OFFLINE === '1'
       ? async () => { throw new TypeError('fetch failed (red desactivada para pruebas)'); }
       : async (url: string) => {
@@ -192,11 +205,14 @@ async function start() {
   });
 
   createWindow();
+  applyCollector(core.recorder.config());
+  if (!isDemo() && core.recorder.config().enabled && process.env.POLY_SIMULATE_OFFLINE !== '1') liquidations.start();
   // Programador de predicciones automáticas (forward test). Sólo mientras la app está abierta.
   const fwTimer = setInterval(() => {
     core?.tick().then((r) => {
       if (r.recorded || r.resolved || r.traded || r.measured) win?.webContents.send('poly:progress', { task: 'forward', done: r.recorded, total: r.resolved });
       if (r.pilot.decided || r.pilot.synced) win?.webContents.send('poly:progress', { task: 'pilot', done: r.pilot.decided, total: r.pilot.synced });
+      if (r.recorder.recorded || r.recorder.resolved) win?.webContents.send('poly:progress', { task: 'collector', done: r.recorder.recorded, total: r.recorder.resolved });
     }).catch((e) => log('warn', `tick: ${(e as Error).message}`));
   }, 5000);
   app.on('before-quit', () => clearInterval(fwTimer));
@@ -294,6 +310,11 @@ async function handle(method: Method, a: any): Promise<unknown> { // eslint-disa
       setTimeout(() => app.quit(), 800);
       return { backup, launched: true, version: info.version };
     }
+    case 'collector.setConfig': {
+      c.recorder.setConfig(a);
+      applyCollector(c.recorder.config());
+      return c.recorder.status();
+    }
     case 'data.backup':
       return db!.backupTo(backupDir, 'manual');
     case 'data.export': {
@@ -345,6 +366,29 @@ async function handle(method: Method, a: any): Promise<unknown> { // eslint-disa
   }
 }
 
+/** Modo recolector: bandeja junto al reloj, sin suspensión e inicio con Windows (según los ajustes). */
+function applyCollector(cfg: CollectorConfig) {
+  try {
+    if (cfg.enabled && cfg.keep_awake) { if (awakeId === null) awakeId = powerSaveBlocker.start('prevent-app-suspension'); }
+    else if (awakeId !== null) { powerSaveBlocker.stop(awakeId); awakeId = null; }
+  } catch (e) { log('warn', `sin suspensión: ${(e as Error).message}`); }
+  try {
+    if (cfg.tray && !tray) {
+      tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'renderer', 'assets', 'mark.png')).resize({ width: 16, height: 16 }));
+      tray.setToolTip('POLY · recolector de señales');
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: 'Abrir POLY', click: () => { if (!win) createWindow(); win?.show(); win?.focus(); } },
+        { type: 'separator' },
+        { label: 'Salir de POLY', click: () => { quitting = true; app.quit(); } },
+      ]));
+      tray.on('click', () => { if (!win) createWindow(); win?.show(); win?.focus(); });
+    } else if (!cfg.tray && tray) { tray.destroy(); tray = null; }
+  } catch (e) { log('warn', `bandeja: ${(e as Error).message}`); tray = null; }
+  try {
+    if (process.platform === 'win32' && app.isPackaged) app.setLoginItemSettings({ openAtLogin: cfg.start_with_windows, args: ['--recolector'] });
+  } catch (e) { log('warn', `inicio con Windows: ${(e as Error).message}`); }
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1400,
@@ -366,7 +410,11 @@ function createWindow() {
       devTools: !app.isPackaged,
     },
   });
-  win.once('ready-to-show', () => win?.show());
+  win.once('ready-to-show', () => { if (!(startHidden && tray)) win?.show(); });
+  // Con la bandeja activa, cerrar la ventana la oculta: POLY sigue recolectando junto al reloj.
+  win.on('close', (e) => {
+    if (!quitting && tray && core?.recorder.config().tray) { e.preventDefault(); win?.hide(); }
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.on('closed', () => (win = null));
 }
