@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.9.0
+# Contratos de datos — versión 1.10.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.9.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.10.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -239,6 +239,10 @@ IPC: `pilot.status`, `pilot.setConfig({ enabled?, asset?, percent?, decision_sec
 
 JSON del historial: `{ format: 'poly-pilot-history', version: 1, app_version, source, data_mode, exported_at_utc, rows: PilotDecision[] (+ display_state) }`. CSV: mismas columnas, separador coma, UTF-8 con BOM.
 
+## Mercado en vivo (1.10.0)
+
+`live.snapshot({ asset: 'btc'|'eth'|'sol' })` → `LiveSnapshot`: `asset`, `slug`, `question`, `window_start_sec`, `window_end_sec`, `now_sec`, `data_mode`, `price_to_beat` (null si aún no se publicó), `price: LiveTick|null`, `price_source` (`chainlink` = el de Polymarket | `binance-rtds` | `binance-rest` | `simulado`), `price_note` (aviso si no es Chainlink), `series: LiveTick[]` (desde el inicio de la ventana, ≤ 600), `diff`, `diff_pct`, `up`/`down: LiveBookSide` (`bid`, `ask`, `mid`, `indicative`, `asks` ≤ 8 de menor a mayor, `bids` ≤ 8 de mayor a menor; strings decimales), `market_p_up`, `books_at_utc`, `errors`. `LiveTick = { t_ms, price, source }`. No escribe en la base.
+
 ## Exportación (`poly-export`)
 
 `{ format: 'poly-export', schema_version, app_version, exported_at_utc, tables: { watchlist, notes, market_snapshots, rules_snapshots, rules_interpretations, analyses, paper_trades, resolutions, datasets, backtest_runs, settings } }`. Sin secretos (POLY no guarda ninguno). La importación rechaza esquemas más nuevos que el instalado.
@@ -251,6 +255,7 @@ JSON del historial: `{ format: 'poly-pilot-history', version: 1, app_version, so
 | 1.3.0 | 2026-12-13 | Dinero ficticio (cuenta, movimientos, posiciones), auto-operar de POLY con saldo, capital en backtest. |
 | 1.4.0 | 2026-12-13 | Piloto automático: modos `edge`/`direction`, precio máximo, confianza mínima; `fw.activity`, `fw.schedule`. |
 | 1.5.0 | 2026-12-14 | Actualización manual desde archivo: `InstallerCandidate`, `InstallerInfo`, `updates.pickInstaller/scanInstallers/inspect/install`. |
+| 1.10.0 | 2026-12-15 | Mercado en vivo: `LiveSnapshot`, `LiveTick`, `LiveBookSide`, `live.snapshot`. |
 | 1.9.0 | 2026-12-15 | Piloto de prueba Up/Down 5 min: `PilotConfig`, `PilotDecision` (`pilot_decisions`, esquema v6), `AccountView` (`paper.view`), `pilot.*`. |
 | 1.8.0 | 2026-12-14 | Modo de medición: `measure_runs`, `measure_checks`, `ms.*`, `csv-measure`. |
 | 1.7.0 | 2026-12-14 | Piloto: modo `late`, frenos, `fw.brakes`, `fw.resumeBrakes`. |

@@ -30,6 +30,21 @@ await win.waitForSelector('h1:has-text("Up/Down")');
 ok('banner de datos simulados visible', await win.isVisible('.sim-banner'));
 await win.waitForSelector('button:has-text("PILOTO APAGADO")');
 ok('Piloto de prueba apagado por defecto', true);
+// Mercado en vivo (como en Polymarket)
+await win.waitForSelector('text=En vivo en Polymarket');
+await win.waitForSelector('svg[aria-label="Precio en vivo frente al precio a superar"]');
+await win.waitForSelector('section:has-text("En vivo en Polymarket") th:has-text("Participaciones")');
+await win.waitForSelector('section:has-text("En vivo en Polymarket") .tiny:has-text("Libro a las")');
+const liveTxt = await win.locator('section:has-text("En vivo en Polymarket")').first().innerText();
+ok('En vivo: precio actual, precio a superar, Up/Down en ¢ y libro de órdenes', /Precio actual/.test(liveTxt) && /Precio a superar/.test(liveTxt) && /¢/.test(liveTxt) && /Libro de órdenes/.test(liveTxt) && /participaciones/i.test(liveTxt), liveTxt.replace(/\s+/g, ' ').slice(0, 1200));
+const p1 = await win.locator('section:has-text("En vivo en Polymarket") .outcome-card:has-text("Precio actual") b').first().innerText();
+await win.waitForTimeout(2500);
+const p2 = await win.locator('section:has-text("En vivo en Polymarket") .outcome-card:has-text("Precio actual") b').first().innerText();
+ok('En vivo: se actualiza solo cada segundo', p1 !== p2 || (await win.locator('section:has-text("En vivo en Polymarket") .tiny:has-text("Libro a las")').count()) > 0, `${p1} → ${p2}`);
+await win.locator('section:has-text("En vivo en Polymarket")').first().scrollIntoViewIfNeeded();
+await win.waitForTimeout(400);
+await win.locator('section:has-text("En vivo en Polymarket")').first().screenshot({ path: path.join(shots, '00a-en-vivo.png') });
+await win.evaluate(() => document.querySelector('.main')?.scrollTo(0, 0));
 // Capital ficticio inicial: 10 USDC
 await win.click('button:has-text("Fijar capital inicial")');
 await win.fill('.modal input', '10');

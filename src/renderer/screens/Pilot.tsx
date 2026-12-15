@@ -4,12 +4,13 @@
  * Toda la lógica (decisión, importes, liquidación, valoración) está en los servicios; aquí sólo se muestra y se configura.
  */
 import { Fragment } from 'preact';
+import Decimal from 'decimal.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { call } from '../api';
 import type { Nav } from '../main';
-import type { AccountView, PilotAsset } from '../../shared/contracts';
+import type { AccountView, LiveBookSide, LiveSnapshot, PilotAsset } from '../../shared/contracts';
 import type { PilotRow, PilotService } from '../../services/pilot';
-import { Badge, Card, Field, Icon, Loading, Modal, Notice, PageHeader, useToast } from '../ui';
+import { Badge, Card, Field, Icon, Loading, Modal, Notice, PageHeader, Seg, useToast } from '../ui';
 import { UpDownTechnical } from './UpDown';
 
 type Status = ReturnType<PilotService['status']>;
@@ -87,6 +88,7 @@ export function UpDown({ nav }: { nav: Nav }) {
       {!st ? <Loading rows={6} /> : (
         <div class="stack">
           <PilotPanel st={st} nowSec={nowSec} onChange={load} />
+          <LiveMarket asset={st.config.asset} />
           <div class="grid" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(320px, 1fr)', alignItems: 'start' }}>
             <CurrentOp st={st} nowSec={nowSec} />
             <AccountCard />
@@ -481,5 +483,173 @@ function Details({ r, onRecheck }: { r: PilotRow; onRecheck: () => void }) {
       </div>
       {r.status === 'abierta' && r.display_state !== 'esperando_cierre' && <div><button class="btn sm" onClick={onRecheck}><Icon name="refresh" />Volver a verificar el resultado</button></div>}
     </div>
+  );
+}
+
+// ─── Mercado en vivo (como en Polymarket) ─────────────────────────────────────
+
+const usdPrice = (v: number | null | undefined) => (v === null || v === undefined ? '—' : `$${v.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+const cents = (v: string | number | null | undefined) => {
+  if (v === null || v === undefined || v === '') return '—';
+  const c = Number(v) * 100;
+  return `${c.toLocaleString('es-ES', { maximumFractionDigits: c < 1 || c > 99 ? 1 : 0 })}¢`;
+};
+const SOURCE_LABEL: Record<string, string> = { chainlink: 'Chainlink · el precio de Polymarket', 'binance-rtds': 'Binance (vía Polymarket)', 'binance-rest': 'Binance (referencia)', simulado: 'simulado' };
+
+function LiveMarket({ asset }: { asset: PilotAsset }) {
+  const [snap, setSnap] = useState<LiveSnapshot | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [bookSide, setBookSide] = useState<'up' | 'down'>('up');
+  const busy = useRef(false);
+  const assetRef = useRef(asset);
+  assetRef.current = asset;
+  useEffect(() => {
+    const tick = () => {
+      if (busy.current || document.hidden) return;
+      busy.current = true;
+      call<LiveSnapshot>('live.snapshot', { asset: assetRef.current })
+        .then((s) => { setSnap(s); setErr(null); })
+        .catch((e) => setErr((e as Error).message))
+        .finally(() => { busy.current = false; });
+    };
+    tick();
+    const i = setInterval(tick, 1000);
+    return () => clearInterval(i);
+  }, [asset]);
+  const nowSec = useClock(snap?.now_sec);
+  if (!snap) return <Card title="En vivo en Polymarket">{err ? <Notice tone="neg">No se pudo leer el mercado en vivo: {err}</Notice> : <Loading rows={4} />}</Card>;
+  const up = snap.price !== null && snap.price_to_beat !== null ? snap.price.price >= snap.price_to_beat : null;
+  const left = snap.window_end_sec - nowSec;
+  const pUp = snap.market_p_up;
+  const book = bookSide === 'up' ? snap.up : snap.down;
+  return (
+    <section class="card" style={{ padding: 18 }}>
+      <div class="row between wrap" style={{ gap: 10 }}>
+        <div>
+          <div style={{ fontWeight: 700, fontSize: 16 }}>En vivo en Polymarket · {asset.toUpperCase()} Up or Down 5 min</div>
+          <div class="tiny dim">{snap.question ?? snap.slug} · ventana {hm(snap.window_start_sec)}–{hm(snap.window_end_sec)} UTC · se actualiza cada segundo</div>
+        </div>
+        <div style={{ textAlign: 'right' }}>
+          <div class="tiny dim">Cierra en</div>
+          <div class={`countdown ${left < 30 ? 'hot warnc' : ''}`} style={{ fontSize: 26, fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>{mmss(left)}</div>
+        </div>
+      </div>
+
+      <div class="grid mt" style={{ gridTemplateColumns: 'minmax(0, 1.7fr) minmax(300px, 1fr)', gap: 16, alignItems: 'start' }}>
+        <div class="stack" style={{ gap: 10 }}>
+          <div class="grid g3" style={{ gap: 10 }}>
+            <Big label="Precio actual" value={usdPrice(snap.price?.price)} cls={up === null ? '' : up ? 'pos' : 'neg'} sub={snap.price_source ? SOURCE_LABEL[snap.price_source] : 'sin precio'} />
+            <Big label="Precio a superar" value={usdPrice(snap.price_to_beat)} sub={snap.price_to_beat === null ? 'aún no publicado' : snap.data_mode === 'simulado' ? 'simulado' : 'Chainlink al inicio de la ventana'} />
+            <Big label="Diferencia" value={snap.diff === null ? '—' : `${snap.diff >= 0 ? '+' : '−'}${usdPrice(Math.abs(snap.diff))}`} cls={up === null ? '' : up ? 'pos' : 'neg'}
+              sub={snap.diff_pct === null ? '' : `${snap.diff_pct >= 0 ? '+' : ''}${snap.diff_pct.toFixed(3).replace('.', ',')} % · ${up ? 'ahora ganaría SUBE (Up)' : 'ahora ganaría BAJA (Down)'}`} />
+          </div>
+          <PriceChart snap={snap} nowSec={nowSec} />
+          {snap.price_note && <div class="tiny warnc">{snap.price_note}</div>}
+        </div>
+
+        <div class="stack" style={{ gap: 10 }}>
+          <div class="tiny dim">Lo que dice Polymarket (precio de cada lado = probabilidad que le da el mercado)</div>
+          <div class="grid g2" style={{ gap: 8 }}>
+            <OddsPill label="▲ Up · SUBE" side={snap.up} cls="pos" />
+            <OddsPill label="▼ Down · BAJA" side={snap.down} cls="neg" />
+          </div>
+          {pUp !== null && (
+            <div>
+              <div style={{ display: 'flex', height: 10, borderRadius: 6, overflow: 'hidden', background: 'var(--line)' }}>
+                <div style={{ width: `${Math.max(0, Math.min(100, pUp * 100))}%`, background: 'var(--pos, #2fd18b)' }} />
+                <div style={{ flex: 1, background: 'var(--neg, #ff5d6c)' }} />
+              </div>
+              <div class="row between tiny dim" style={{ marginTop: 3 }}><span>Up {(pUp * 100).toFixed(1).replace('.', ',')} %</span><span>Down {((1 - pUp) * 100).toFixed(1).replace('.', ',')} %</span></div>
+            </div>
+          )}
+          <div class="row between">
+            <span style={{ fontWeight: 600 }}>Libro de órdenes</span>
+            <Seg value={bookSide} options={[['up', 'Up · SUBE'], ['down', 'Down · BAJA']]} onChange={setBookSide} />
+          </div>
+          <OrderBookTable side={book} />
+          <div class="tiny dim">{snap.books_at_utc ? `Libro a las ${snap.books_at_utc.slice(11, 19)} UTC` : 'Sin libro (ventana cerrada o no publicada)'}{snap.errors.length ? ` · ${snap.errors.join(' · ')}` : ''}</div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function OddsPill({ label, side, cls }: { label: string; side: LiveBookSide | null; cls: string }) {
+  const v = side?.mid ?? side?.indicative ?? null;
+  return (
+    <div class="outcome-card" style={{ gap: 2, padding: '10px 12px', textAlign: 'center' }}>
+      <span class={`small ${cls}`} style={{ fontWeight: 700 }}>{label}</span>
+      <b class={cls} style={{ fontSize: 26, fontVariantNumeric: 'tabular-nums' }}>{cents(v)}</b>
+      <span class="tiny dim">compran a {cents(side?.bid)} · venden a {cents(side?.ask)}</span>
+    </div>
+  );
+}
+
+function OrderBookTable({ side }: { side: LiveBookSide | null }) {
+  if (!side) return <div class="small muted">Sin datos del libro.</div>;
+  const asks = side.asks.slice(0, 6).reverse();
+  const bids = side.bids.slice(0, 6);
+  const row = (l: { price: string; size: string }, cls: string) => (
+    <tr key={`${cls}${l.price}`}>
+      <td class={`small ${cls}`} style={{ fontVariantNumeric: 'tabular-nums' }}>{cents(l.price)}</td>
+      <td class="num small">{Number(l.size).toLocaleString('es-ES', { maximumFractionDigits: 2 })}</td>
+      <td class="num small">${(Number(l.size) * Number(l.price)).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+    </tr>
+  );
+  const spread = side.bid && side.ask ? new Decimal(side.ask).minus(side.bid).toNumber() : null;
+  return (
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <thead><tr><th>Precio</th><th class="num">Participaciones</th><th class="num">Total</th></tr></thead>
+        <tbody>
+          {asks.length ? asks.map((l) => row(l, 'neg')) : <tr><td colSpan={3} class="small dim">Nadie vende ahora</td></tr>}
+          <tr><td colSpan={3} class="tiny dim" style={{ textAlign: 'center' }}>{spread === null ? '—' : `diferencia compra/venta ${cents(spread)}`} · venden ↑ / compran ↓</td></tr>
+          {bids.length ? bids.map((l) => row(l, 'pos')) : <tr><td colSpan={3} class="small dim">Nadie compra ahora</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PriceChart({ snap, nowSec }: { snap: LiveSnapshot; nowSec: number }) {
+  const W = 760;
+  const H = 230;
+  const pad = { l: 8, r: 92, t: 12, b: 22 };
+  const pts = snap.series;
+  const ptb = snap.price_to_beat;
+  if (!pts.length) return <div class="outcome-card small muted" style={{ height: H, display: 'grid', placeItems: 'center' }}>Esperando precios…</div>;
+  const vals = pts.map((p) => p.price).concat(ptb !== null ? [ptb] : []);
+  let lo = Math.min(...vals);
+  let hi = Math.max(...vals);
+  const span = Math.max(hi - lo, (hi || 1) * 0.0004);
+  lo -= span * 0.15;
+  hi += span * 0.15;
+  const x0 = snap.window_start_sec * 1000;
+  const x1 = snap.window_end_sec * 1000;
+  const X = (t: number) => pad.l + ((t - x0) / (x1 - x0)) * (W - pad.l - pad.r);
+  const Y = (v: number) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b);
+  const d = pts.map((p, i) => `${i ? 'L' : 'M'}${X(p.t_ms).toFixed(1)},${Y(p.price).toFixed(1)}`).join(' ');
+  const last = pts[pts.length - 1]!;
+  const above = ptb === null ? true : last.price >= ptb;
+  const col = above ? 'var(--pos, #2fd18b)' : 'var(--neg, #ff5d6c)';
+  const nowX = X(Math.min(nowSec * 1000, x1));
+  const ticks = [0, 1, 2, 3, 4, 5].map((m) => snap.window_start_sec + m * 60);
+  const yTicks = [0.15, 0.5, 0.85].map((f) => lo + (hi - lo) * f);
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', height: 'auto', display: 'block' }} role="img" aria-label="Precio en vivo frente al precio a superar">
+      {yTicks.map((v) => <g key={v}><line x1={pad.l} x2={W - pad.r} y1={Y(v)} y2={Y(v)} stroke="var(--line)" stroke-width="1" /><text x={W - pad.r + 6} y={Y(v) + 4} font-size="11" fill="var(--text-2, #91A1B4)">{usdPrice(v)}</text></g>)}
+      {ticks.map((t) => <text key={t} x={X(t * 1000)} y={H - 6} font-size="11" text-anchor="middle" fill="var(--text-2, #91A1B4)">{hm(t)}</text>)}
+      <line x1={nowX} x2={nowX} y1={pad.t} y2={H - pad.b} stroke="var(--line)" stroke-dasharray="2 4" />
+      {ptb !== null && (
+        <g>
+          <line x1={pad.l} x2={W - pad.r} y1={Y(ptb)} y2={Y(ptb)} stroke="#e7c35a" stroke-width="1.5" stroke-dasharray="6 5" />
+          <text x={pad.l + 4} y={Y(ptb) - 6} font-size="11" fill="#e7c35a">Precio a superar {usdPrice(ptb)}</text>
+        </g>
+      )}
+      <path d={d} fill="none" stroke={col} stroke-width="2.2" stroke-linejoin="round" />
+      <circle cx={X(last.t_ms)} cy={Y(last.price)} r="4.5" fill={col} />
+      <rect x={W - pad.r + 2} y={Y(last.price) - 11} width={pad.r - 4} height="22" rx="5" fill={col} />
+      <text x={W - pad.r + 6} y={Y(last.price) + 4} font-size="12" font-weight="700" fill="#0B1018">{usdPrice(last.price)}</text>
+    </svg>
   );
 }

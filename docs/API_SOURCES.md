@@ -32,6 +32,13 @@ Verificado el **2026-12-13** en la documentación oficial (`docs.polymarket.com`
 - **Binance por segundo**: `/api/v3/klines` con `interval=1s`, para reproducir los promedios de 60 s de inicio y cierre.
 - **Comisión observada (2026-12-14)**: `feeSchedule.rate` = 0,05 en BTC 5m/15m, no el 0,07 de la tabla general.
 
+## Precio en vivo (verificado en la documentación 2026-12-15)
+
+- **RTDS** `wss://ws-live-data.polymarket.com`, sin autenticación (docs.polymarket.com/market-data/websocket/rtds). Suscripción `{"action":"subscribe","subscriptions":[{"topic":"crypto_prices_chainlink","type":"*","filters":"{\"symbol\":\"btc/usd\"}"}]}` y, como segunda opción, `{"topic":"crypto_prices","type":"update","filters":"btcusdt"}`. Mensaje: `{"topic","type","timestamp","payload":{"symbol","timestamp","value"}}`. Hay que enviar el texto `PING` cada 5 s. Símbolos Chainlink `btc/usd`, `eth/usd`, `sol/usd`, `xrp/usd`.
+- Puede quedarse conectado sin datos: POLY reconecta tras 45 s sin precios.
+- **Aviso**: Polymarket documenta la migración a **PolyBolt** (`wss://ws-live-v2.polymarket.com/ws`), cuyos canales de precio exigen credenciales de la API CLOB (creadas con la billetera): fuera de alcance. Los temas de precio de RTDS se retirarán «un mes después de la versión 0.11.0 del SDK» (sin fecha). Si RTDS deja de responder, POLY usa Binance (`/api/v3/klines` 1 s) y lo indica en pantalla.
+- Libro de órdenes en vivo: `POST https://clob.polymarket.com/books` cada segundo mientras se mira la pantalla (público).
+
 ## Rutas usadas
 
 | Conector | Método y ruta | Parámetros usados | Caché |

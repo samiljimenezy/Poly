@@ -124,6 +124,7 @@ export const schemas = {
   }),
   'ms.stop': z.undefined().optional(),
   'ms.report': z.object({ checkpoint: z.number().int().min(10).max(900), run_id: id.optional() }),
+  'live.snapshot': z.object({ asset: z.enum(['btc', 'eth', 'sol']) }),
   'pilot.status': z.undefined().optional(),
   'pilot.setConfig': z.object({
     enabled: z.boolean().optional(),

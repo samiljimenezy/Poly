@@ -19,6 +19,7 @@ import { checkDbFile, findRecoveryCandidates, restoreFrom, setAsideDamaged } fro
 import { createLogger } from './log';
 import { schemas, type Method } from './ipc-schemas';
 import { inspectInstaller, scanInstallers } from '../updates/localInstaller';
+import { RtdsPriceFeed } from '../connectors/rtds';
 
 declare const __APP_VERSION__: string;
 declare const __BUILD_DATE__: string;
@@ -136,11 +137,15 @@ async function start() {
   if (db.lastBackupPath) log('info', `Migración v${db.migratedFrom}→v${db.migratedTo}; copia en ${db.lastBackupPath}`);
   db.run('INSERT OR REPLACE INTO app_meta(key, value) VALUES (?,?)', ['last_app_version', APP_VERSION]);
 
+  // Precio en vivo de Polymarket (sólo se conecta cuando la pantalla lo pide y la fuente es real).
+  const feed = new RtdsPriceFeed({ log: (m) => log('warn', m) });
+  app.on('before-quit', () => feed.close());
   core = createCore({
     db,
     provider: new FixtureProvider(),
     appVersion: APP_VERSION,
     log,
+    feed,
     onProgress: (task, done, total) => win?.webContents.send('poly:progress', { task, done, total }),
   });
   // --demo / POLY_DEMO=1 sólo fijan el ajuste inicial; luego se puede cambiar desde Ajustes.

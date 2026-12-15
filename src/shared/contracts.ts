@@ -1,12 +1,12 @@
 /**
- * Contratos de datos compartidos — versión 1.9.0 (ver docs/CONTRATOS.md).
+ * Contratos de datos compartidos — versión 1.10.0 (ver docs/CONTRATOS.md).
  * Reglas:
  *  - Fechas: ISO 8601 en UTC con sufijo Z (`*_utc`).
  *  - Importes y precios finales: string decimal (nunca float binario). Moneda: USDC.
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.9.0';
+export const CONTRACT_VERSION = '1.10.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -391,4 +391,51 @@ export interface AccountView {
   /** Posiciones antiguas (≤0.7.0) cerradas por supuesto «coste devuelto tras 3 h»: no son resultados reales. */
   legacy_assumed: number;
   valued_at_utc: IsoUtc;
+}
+
+// ─── Mercado en vivo (1.10.0) ────────────────────────────────────────────────
+
+/** Origen del precio del subyacente. Sólo `chainlink` es el que usa Polymarket para resolver Up/Down. */
+export type LivePriceSource = 'chainlink' | 'binance-rtds' | 'binance-rest' | 'simulado';
+
+export interface LiveTick { t_ms: number; price: number; source: LivePriceSource }
+
+export interface LiveBookSide {
+  /** Mejor oferta de compra / venta (null = nadie). */
+  bid: DecimalString | null;
+  ask: DecimalString | null;
+  /** Punto medio; si no hay ambos lados, null. */
+  mid: DecimalString | null;
+  /** Precio indicativo de Gamma (outcomePrices), por si el libro está vacío. */
+  indicative: DecimalString | null;
+  /** Hasta 8 niveles, asks de menor a mayor y bids de mayor a menor. */
+  asks: { price: DecimalString; size: DecimalString }[];
+  bids: { price: DecimalString; size: DecimalString }[];
+}
+
+export interface LiveSnapshot {
+  asset: string;
+  slug: string;
+  question: string | null;
+  window_start_sec: number;
+  window_end_sec: number;
+  now_sec: number;
+  data_mode: 'simulado' | 'real';
+  /** Precio a superar (Chainlink al inicio, publicado por Polymarket). null = aún no publicado. */
+  price_to_beat: number | null;
+  price: LiveTick | null;
+  /** Fuente principal del precio y aviso si no es la de Polymarket. */
+  price_source: LivePriceSource | null;
+  price_note: string | null;
+  /** Precio desde el inicio de la ventana (máx. ~600 puntos). */
+  series: LiveTick[];
+  /** Diferencia con el precio a superar (null si falta alguno). */
+  diff: number | null;
+  diff_pct: number | null;
+  up: LiveBookSide | null;
+  down: LiveBookSide | null;
+  /** Probabilidad de Up según el mercado (punto medio de Up; si falta, indicativo). */
+  market_p_up: number | null;
+  books_at_utc: IsoUtc | null;
+  errors: string[];
 }

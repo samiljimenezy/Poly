@@ -188,3 +188,10 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - Sigue sin inventar compras: si nadie vende, en Polymarket real tampoco se podría comprar.
 - Panel del piloto: saldo disponible, ganancias/pérdidas (total y %, cobrado), dinero en operaciones abiertas y contadores de compras, ganadas, perdidas y sin compra.
 
+## D34 · Mercado en vivo dentro del piloto (2026-12-15, 0.9.0, contrato 1.10.0)
+- Petición del usuario: ver en POLY lo que muestra Polymarket en la página Up/Down de 5 min, en tiempo real: precio actual de la moneda, gráfica, precio a superar, Up/Down en ¢ y el libro (quién compra y quién vende).
+- Precio: Chainlink por el RTDS público de Polymarket (el que usa para resolver). Si Chainlink no envía en 30 s, Binance por el mismo canal; sin canal, Binance por REST. La fuente se muestra siempre; cuando no es Chainlink, con aviso. En demostración, todo simulado (no se conecta al canal real).
+- El canal sólo se abre mientras se mira la pantalla (se cierra tras 90 s sin peticiones), reconecta con espera creciente y tras 45 s sin datos. No escribe en la base: se consulta cada segundo y vive en memoria (después de D32, nada que se pida cada segundo debe tocar el disco).
+- El nuevo canal PolyBolt exige credenciales de la API creadas con la billetera: no se usa (D2). Si Polymarket retira RTDS, el precio pasará a ser de Binance, marcado.
+- Libro y «lo que dice Polymarket»: `POST /books` cada segundo (caché 0,8 s); probabilidad de Up = punto medio del libro de Up (si falta, precio indicativo de Gamma).
+

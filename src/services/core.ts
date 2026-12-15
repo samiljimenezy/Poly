@@ -19,6 +19,8 @@ import { PaperService } from './paper';
 import { MeasureService } from './measure';
 import { Cache } from './context';
 import { PilotService } from './pilot';
+import { LiveService } from './live';
+import type { PriceFeed } from '../connectors/rtds';
 
 export interface CoreOptions {
   db: Db;
@@ -27,6 +29,8 @@ export interface CoreOptions {
   log?: ServiceContext['log'];
   now?: () => Date;
   onProgress?: (task: string, done: number, total: number) => void;
+  /** Precio en vivo (RTDS de Polymarket). Sin él se usa REST. */
+  feed?: PriceFeed;
 }
 
 export function createCore(o: CoreOptions) {
@@ -46,6 +50,7 @@ export function createCore(o: CoreOptions) {
   const measure = new MeasureService(ctx);
   const forward = new ForwardTester(ctx, paper, measure);
   const pilot = new PilotService(ctx, paper, forward);
+  const live = new LiveService(ctx, o.feed);
   pilot.init();
   pilot.init082();
   // 0.8.1: la caché HTTP no debe inflar la base (llegó a 70 MB que se reescribían en cada guardado).
@@ -126,6 +131,7 @@ export function createCore(o: CoreOptions) {
     'ms.start': (a) => measure.start(a),
     'ms.stop': () => measure.stop(),
     'ms.report': (a) => measure.report(a.checkpoint, a.run_id),
+    'live.snapshot': (a) => live.snapshot(a.asset),
     'pilot.status': () => pilot.status(),
     'pilot.setConfig': (a) => pilot.setConfig(a),
     'pilot.history': (a) => pilot.history({ limit: a?.limit ?? 50 }),
@@ -182,7 +188,7 @@ export function createCore(o: CoreOptions) {
   };
 
   return {
-    ctx, markets, journal, backtest, updown, forward, pilot, paper, data, updates, status, handlers,
+    ctx, markets, journal, backtest, updown, forward, pilot, live, paper, data, updates, status, handlers,
     /** Un paso del programador: marcador/medición y piloto de prueba en paralelo (cada uno con su propio cerrojo). */
     async tick() {
       const [fw, pl] = await Promise.all([forward.tick(), pilot.tick()]);

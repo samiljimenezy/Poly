@@ -1,6 +1,18 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.8.2 (esquema SQLite v6, contrato 1.9.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.9.0 (esquema SQLite v6, contrato 1.10.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.9.0 — mercado en vivo como en Polymarket (D34)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Bloque «En vivo en Polymarket» en Up/Down para la moneda del piloto: precio actual, precio a superar, diferencia, cuenta atrás | ✅ | `tests/live.test.ts`, E2E |
+| Gráfica en tiempo real (cada segundo) con la línea del precio a superar | ✅ | E2E + captura |
+| Up/Down en ¢ y %, barra de probabilidad, libro de órdenes Up/Down (venden / compran, participaciones, total) | ✅ | `tests/live.test.ts` |
+| Canal RTDS de Polymarket (Chainlink) con reconexión, PING, cierre si nadie mira; Binance como respaldo, siempre indicado | ✅ código y pruebas con socket simulado · ⏳ **sin probar contra Polymarket real** (este entorno no llega) | `tests/live.test.ts` |
+| Pruebas | ✅ | `npm test` 161/161, typecheck, E2E 37/37 |
+
+Pendiente: comprobar en el PC del usuario que el precio sale como «Chainlink · el precio de Polymarket» y coincide con la página de Polymarket; si sale «Binance», RTDS no respondió (ver `poly.log`).
 
 ## Novedades 0.8.2 — el piloto de prueba ahora compra (D33)
 
@@ -204,8 +216,10 @@ Carpeta: `releases/<versión>/` dentro del proyecto. Instalación por usuario; r
 | 0.8.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `4fc3f48d037b31aa57fdc930f5025238fba22fe1165c749b3f20e9b7b3b6ee53` | 250,9 MB |
 | 0.8.1 | `releases/0.8.1/POLY-Setup-0.8.1.exe` | `e39631a161639b4aa2adb18cdaa8f51072685636d78ddaf66ac120e4da43c9bf` | 121,6 MB |
 | 0.8.1 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `aafaf346f4122277cf9f63a9133bc7a669ea535d8cef489b47f3aeae8a76dc6d` | 250,9 MB |
-| **0.8.2** | `releases/0.8.2/POLY-Setup-0.8.2.exe` | `a7cf9781083ac06aa028aa42a22e1fcf13ee0b374ead72caadab95dc7f7397fc` | 121,6 MB |
-| **0.8.2** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `1a5c4973c0eb66e49b693fb59c6f54ff036369df67865c57b93258f50dcbb64b` | 250,9 MB |
+| 0.8.2 | `releases/0.8.2/POLY-Setup-0.8.2.exe` | `a7cf9781083ac06aa028aa42a22e1fcf13ee0b374ead72caadab95dc7f7397fc` | 121,6 MB |
+| 0.8.2 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `1a5c4973c0eb66e49b693fb59c6f54ff036369df67865c57b93258f50dcbb64b` | 250,9 MB |
+| **0.9.0** | `releases/0.9.0/POLY-Setup-0.9.0.exe` | `7da5f756aa98478bc75b429acb42fb773cc9c9d4468cc6907e1b469f2080738c` | 121,6 MB |
+| **0.9.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `1ef29aab99423d565625830af7e06df3dca03c2bcfdff21e680cf71e77be5b5c` | 250,9 MB |
 
 - No se entrega paquete portable: `POLY.exe` necesita las DLL y `resources\app.asar` de su carpeta de instalación; no es un archivo único.
 - Los Setup no incluyen datos personales, bases de datos ni secretos (contenido: `app.asar` con `app/` compilado y `package.json`).
