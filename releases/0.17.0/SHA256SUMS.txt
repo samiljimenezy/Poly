@@ -1,0 +1,3 @@
+fd0dce075b7b50089e678c01d770aff8f83e7ea7155f4cac9942ec9b12e372a0  POLY-Setup-0.17.0.exe
+# POLY.exe instalado (%LOCALAPPDATA%\Programs\POLY\POLY.exe):
+# 35d5f6780fb95bdbe8bf294c8d6e64d71038cabd2f5a5b0490523dd1a2a00170  POLY.exe

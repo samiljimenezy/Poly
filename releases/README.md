@@ -2,6 +2,10 @@
 
 **Desde la 0.7.0** el instalador completo está en [GitHub Releases](https://github.com/samiljimenezy/Poly/releases), sin partir. Aquí sólo quedan las notas y la huella.
 
+## POLY 0.17.0 (`releases/0.17.0/`) · candidata a 1.0.0
+
+Partida en dos como la 0.6.0: descarga `POLY-Setup-0.17.0.exe.part1`, `.part2`, `UNIR.cmd` y `SHA256SUMS.txt` en una misma carpeta y haz doble clic en `UNIR.cmd`. SHA-256 esperado: `fd0dce075b7b50089e678c01d770aff8f83e7ea7155f4cac9942ec9b12e372a0`. Notas en `releases/0.17.0/NOTAS-RELEASE.md`.
+
 ## Versión 0.6.0, partida
 
 GitHub no admite archivos de más de 100 MB y el instalador pesa ~121 MB, por eso aquí va **partido en 2 trozos**.
