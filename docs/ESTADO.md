@@ -1,6 +1,16 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.14.0 (esquema SQLite v9, contrato 1.16.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.15.0 (esquema SQLite v10, contrato 1.17.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.15.0 — Fase 5 «Torneo de pilotos» (D42)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Pilotos A–E en sombra con 10 USDC ficticios cada uno, una compra por ventana, precio real del libro, resultado oficial | ✅ con datos simulados | `tests/tournament.test.ts` |
+| Tamaño Kelly/4 (C, D, E) con mínimo 1 USDC y máximo 10 % | ✅ | `tests/tournament.test.ts` |
+| Detector Up + Down < 1 USD (sólo mide) y cazador de libro atrasado | ✅ código · ⏳ su utilidad sólo se ve con datos reales | `src/services/tournament.ts` |
+| Tabla de posiciones, curva de saldo por piloto y semáforo | ✅ | E2E |
+| Condición de la fase (14 días de torneo con datos suficientes) | ⏳ con POLY abierto en el PC del usuario | tabla del torneo |
 
 ## Novedades 0.14.0 — Fase 4 «Modelos preentrenados» (D41)
 

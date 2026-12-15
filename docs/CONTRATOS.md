@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.16.0
+# Contratos de datos — versión 1.17.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.16.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.17.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -291,3 +291,8 @@ JSON del historial: `{ format: 'poly-pilot-history', version: 1, app_version, so
 - `PretrainedStatus { state: conectado|no-conectado|error, model, fake, url, last_ok_utc, error, live_rows, needed, verdict: { state: entra|apagado|sin-datos, text, weights, gain_z }, lab_test: PretrainedLabTest | null, folder }`.
 - `PretrainedLabTest { at_utc, model, n, seconds_left[], base, pretrained, gain, gain_z, text }`.
 - Complemento local: `GET /salud` → `{ok, modelo, dispositivo, falso}`; `POST /pronostico {series: number[][], pasos, niveles}` → `{niveles, cuantiles: number[][], modelo, segundos}`.
+
+## Torneo de pilotos (1.17.0, esquema v10)
+- `TournamentStatus { data_mode, enabled, asset, started_at_utc, days_running, pilots: TournamentPilot[], recent: TournamentTrade[], arb, needed_days, needed_trades }`.
+- `TournamentPilot { id: A–E, name, rule, start_balance, balance, pnl, open_stake, trades, resolved, wins, roi, roi_ci, max_drawdown_pct, light: gris|rojo|verde, light_text, curve }` (importes en string decimal).
+- Tablas v10: `tournament_trades` (UNIQUE data_mode, pilot, slug) y `arb_events`.

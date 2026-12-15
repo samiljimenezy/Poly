@@ -246,3 +246,11 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - P(SUBE) = 1 − F(K) interpolando entre cuantiles del precio a 10 s de paso, hasta la mitad del promedio final; contexto: 1 h de precios cada 10 s.
 - Prueba con la historia: el Laboratorio guarda desde 0.14.0 el precio cada 10 s de cada día (`c10`); se compara con el modelo base en ventanas recientes (ninguno se entrenó con ellas). Historia procesada antes de 0.14.0 no sirve para esta prueba.
 - Entra en el pronóstico sólo si, con ≥ 300 filas en vivo, el apilado logístico «POLY + preentrenado» mejora a POLY solo en el 30 % más reciente con z ≥ 1,5. Si no, queda apagado. Se reevalúa cada día.
+
+## D42 · Torneo de pilotos en sombra (2026-12-15, 0.15.0, contrato 1.17.0, esquema v10)
+- Fase 5. Cinco estrategias (A siempre, B favorito de Polymarket, C pronóstico, D pronóstico + preentrenado, E cazador de libro atrasado) en las mismas ventanas de la moneda del piloto, cada una con 10 USDC ficticios PROPIOS (`tournament_trades`). Precio real recorriendo el libro con comisión; resultado oficial; sin tocar la cuenta ficticia principal.
+- Cambio respecto de la guía: el piloto principal NO se convierte en el piloto A. Sigue con su cuenta y su historial; el torneo corre aparte para que comparar estrategias no altere lo que el usuario ya configuró.
+- Tamaño: A y B, 10 % del saldo; C, D y E, Kelly/4 con mínimo 1 USDC y máximo 10 % del saldo, y comprobación de la ventaja con el precio medio real.
+- E «cazador»: sólo si el precio se movió ≥ 1 desviación en 10 s y el precio medio de Up en Polymarket lleva ≥ 10 s sin cambiar; ventaja ≥ 5 puntos con el modelo base. Es la idea de los bots rápidos a escala de POLY (pasos de 5 s), no arbitraje de milisegundos.
+- Up + Down < 1 USD con comisión: se registra el evento (`arb_events`) y su duración; no se compra.
+- Semáforo por piloto: gris con < 300 compras resueltas; verde si el margen al 95 % de la ganancia por dólar queda por encima de 0; rojo si pierde (o, desde 30 compras, si pierde con claridad).

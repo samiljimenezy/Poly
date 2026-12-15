@@ -153,6 +153,8 @@ export const schemas = {
   'forecast.now': z.object({ asset: z.enum(['btc', 'eth', 'sol']) }),
   'forecast.score': z.undefined().optional(),
   'forecast.retrain': z.undefined().optional(),
+  'tournament.status': z.undefined().optional(),
+  'tournament.setConfig': z.object({ enabled: z.boolean().optional() }).strict(),
   'pretrained.status': z.undefined().optional(),
   'pretrained.labTest': z.object({ assets: z.array(z.enum(['btc', 'eth', 'sol'])).max(3).optional(), sample: z.number().int().min(50).max(4000).optional() }).strict().optional(),
   'pretrained.evaluate': z.undefined().optional(),

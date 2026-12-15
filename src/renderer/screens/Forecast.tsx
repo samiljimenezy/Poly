@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { Forecast, ForecastScore } from '../../shared/contracts';
+import type { Forecast, ForecastScore, TournamentStatus } from '../../shared/contracts';
 import { call } from '../api';
 import { num, pct, utc } from '../format';
-import { Badge, Notice } from '../ui';
+import { Badge, LineChart, Notice, type Series } from '../ui';
 
 const p1 = (v: number | null | undefined) => (v === null || v === undefined ? '—' : pct(v, 1));
 const usd = (v: number) => `$${num(v, v >= 1000 ? 2 : 4)}`;
@@ -105,6 +105,68 @@ export function ScoreCard() {
         Compras simuladas cuando POLY superaba al precio por 3 puntos (con comisión): {s.sim.trades}{s.sim.trades ? `, ganancia ${pct(s.sim.roi, 1, true)} ± ${num(s.sim.roi_ci * 100, 1)} por USD` : ''} ({s.sim.price_note}).
         {' '}Peso de POLY en la mezcla: {num(s.blend.weight_poly * 100, 0)} % ({s.blend.source}{s.blend.rows ? `, ${s.blend.rows} filas` : ''}).{s.last_retrain_utc ? ` Último reentrenamiento: ${utc(s.last_retrain_utc)}.` : ''}
       </div>
+    </section>
+  );
+}
+
+const PILOT_COLOR: Record<string, string> = { A: '#91A1B4', B: '#E8B44C', C: 'var(--accent)', D: '#B48CF2', E: '#4CC38A' };
+
+/** Torneo de pilotos en sombra (0.15.0): mismas ventanas, saldos ficticios separados. */
+export function TournamentCard() {
+  const [s, setS] = useState<TournamentStatus | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    const load = () => call<TournamentStatus>('tournament.status').then(setS).catch(() => {});
+    load();
+    const t = setInterval(load, 15000);
+    return () => clearInterval(t);
+  }, []);
+  if (!s) return null;
+  const series: Series[] = s.pilots.filter((p) => p.curve.length > 1).map((p) => ({ name: p.name, color: PILOT_COLOR[p.id]!, points: p.curve.map((c) => ({ x: c.t * 1000, y: c.balance })) }));
+  const toggle = () => call<TournamentStatus>('tournament.setConfig', { enabled: !s.enabled }).then(setS).catch(() => {});
+  return (
+    <section class="card" style={{ padding: 18 }} data-testid="tournament">
+      <div class="row between wrap" style={{ gap: 10 }}>
+        <div>
+          <div style={{ fontWeight: 700 }}>Torneo de pilotos · {s.asset.toUpperCase()} 5 min (dinero ficticio)</div>
+          <div class="tiny dim">Cinco estrategias en las mismas ventanas, cada una con 10 USDC ficticios propios. No tocan tu cuenta ficticia principal. Meta: {s.needed_days} días seguidos y {s.needed_trades} compras resueltas por piloto.</div>
+        </div>
+        <button class="btn sm" onClick={toggle}>{s.enabled ? 'Pausar torneo' : 'Reanudar torneo'}</button>
+      </div>
+      <div class="tbl-wrap mt">
+        <table class="tbl">
+          <thead><tr><th>Piloto</th><th class="num">Saldo</th><th class="num">Ganancia</th><th class="num">Compras</th><th class="num">Aciertos</th><th class="num">Ganancia/USD</th><th class="num">Caída máx.</th><th>Semáforo</th></tr></thead>
+          <tbody>{s.pilots.map((p) => (
+            <tr key={p.id} title={p.rule}>
+              <td><span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: 9, background: PILOT_COLOR[p.id], marginRight: 8 }} />{p.name}</td>
+              <td class="num">{num(p.balance, 2)}</td>
+              <td class={`num ${Number(p.pnl) > 0 ? 'pos' : Number(p.pnl) < 0 ? 'neg' : ''}`}>{Number(p.pnl) > 0 ? '+' : ''}{num(p.pnl, 2)}</td>
+              <td class="num">{p.resolved}{p.trades > p.resolved ? ` (+${p.trades - p.resolved})` : ''}</td>
+              <td class="num">{p.resolved ? pct(p.wins / p.resolved, 1) : '—'}</td>
+              <td class="num">{p.roi === null ? '—' : `${pct(p.roi, 1, true)}${p.roi_ci !== null ? ` ± ${num(p.roi_ci * 100, 1)}` : ''}`}</td>
+              <td class="num">{num(p.max_drawdown_pct, 1)} %</td>
+              <td><Badge tone={p.light === 'verde' ? 'pos' : p.light === 'rojo' ? 'neg' : undefined} title={p.light_text}>{p.light}</Badge></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>
+      {series.length > 0 && <div class="mt"><LineChart series={series} height={200} yFmt={(v) => num(v, 2)} xFmt={(v) => new Date(v).toISOString().slice(5, 16).replace('T', ' ')} /></div>}
+      <div class="tiny dim mt">
+        Up + Down por menos de 1 USD (con comisión): {s.arb.events} vez{s.arb.events === 1 ? '' : 'es'}, {s.arb.total_seconds} s en total{s.arb.last ? `; la última el ${utc(s.arb.last.start_utc)} a ${num(s.arb.last.best_cost, 3)}` : ''}. Sólo se mide.
+      </div>
+      <button class="btn sm mt" onClick={() => setOpen(!open)}>{open ? 'Ocultar reglas y últimas compras' : 'Ver reglas y últimas compras'}</button>
+      {open && (
+        <div class="mt stack" style={{ gap: 8 }}>
+          <ul class="tiny" style={{ margin: 0, paddingLeft: 16 }}>{s.pilots.map((p) => <li key={p.id}><b>{p.name}:</b> {p.rule} {p.light_text}</li>)}</ul>
+          <table class="tbl">
+            <thead><tr><th>Hora</th><th>Piloto</th><th>Lado</th><th class="num">Precio</th><th class="num">Coste</th><th>Resultado</th><th>Motivo</th></tr></thead>
+            <tbody>{s.recent.map((t) => (
+              <tr key={t.id}><td>{utc(t.decided_at_utc, false)}</td><td>{t.pilot}</td><td>{t.side}</td><td class="num">{num(t.avg_price, 3)}</td><td class="num">{num(t.cost, 2)}</td>
+                <td class={t.status === 'ganada' ? 'pos' : t.status === 'perdida' ? 'neg' : ''}>{t.status}{t.pnl ? ` (${Number(t.pnl) > 0 ? '+' : ''}${num(t.pnl, 2)})` : ''}</td><td class="tiny dim">{t.reason}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }

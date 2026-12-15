@@ -6,7 +6,7 @@
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.16.0';
+export const CONTRACT_VERSION = '1.17.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -688,4 +688,61 @@ export interface PretrainedLabTest {
   gain: number;
   gain_z: number;
   text: string;
+}
+
+// ─────────────────────────── Torneo de pilotos (1.17.0, esquema v10) ───────────────────────────
+
+export type TournamentPilotId = 'A' | 'B' | 'C' | 'D' | 'E';
+export interface TournamentPilot {
+  id: TournamentPilotId;
+  name: string;
+  rule: string;
+  start_balance: DecimalString;
+  balance: DecimalString;
+  /** Ganancia o pérdida realizada (ventanas resueltas). */
+  pnl: DecimalString;
+  open_stake: DecimalString;
+  trades: number;
+  resolved: number;
+  wins: number;
+  /** Ganancia media por dólar apostado (resueltas) ± margen al 95 %. */
+  roi: number | null;
+  roi_ci: number | null;
+  /** Mayor caída desde un máximo del saldo, en %. */
+  max_drawdown_pct: number;
+  light: 'gris' | 'rojo' | 'verde';
+  light_text: string;
+  curve: { t: number; balance: number }[];
+}
+export interface TournamentTrade {
+  id: string;
+  pilot: TournamentPilotId;
+  asset: LabAsset;
+  slug: string;
+  window_start_utc: IsoUtc;
+  decided_at_utc: IsoUtc;
+  side: 'Up' | 'Down';
+  avg_price: DecimalString;
+  shares: DecimalString;
+  cost: DecimalString;
+  fee: DecimalString;
+  p_used: number;
+  edge_pts: number | null;
+  reason: string;
+  status: 'abierta' | 'ganada' | 'perdida' | 'sin_resolucion';
+  payout: DecimalString | null;
+  pnl: DecimalString | null;
+}
+export interface ArbEvent { slug: string; asset: LabAsset; start_utc: IsoUtc; end_utc: IsoUtc | null; seconds: number; best_cost: number }
+export interface TournamentStatus {
+  data_mode: 'simulado' | 'real';
+  enabled: boolean;
+  asset: LabAsset;
+  started_at_utc: IsoUtc | null;
+  days_running: number;
+  pilots: TournamentPilot[];
+  recent: TournamentTrade[];
+  arb: { events: number; total_seconds: number; last: ArbEvent | null };
+  needed_days: number;
+  needed_trades: number;
 }

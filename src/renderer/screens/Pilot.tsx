@@ -7,7 +7,7 @@ import { Fragment } from 'preact';
 import Decimal from 'decimal.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { call } from '../api';
-import { ForecastPanel, ScoreCard } from './Forecast';
+import { ForecastPanel, ScoreCard, TournamentCard } from './Forecast';
 import type { Nav } from '../main';
 import type { AccountView, LiveBookSide, LiveSnapshot, LiveTrade, PilotAsset } from '../../shared/contracts';
 import type { PilotRow, PilotService } from '../../services/pilot';
@@ -92,6 +92,7 @@ export function UpDown({ nav }: { nav: Nav }) {
           <ForecastPanel asset={st.config.asset} />
           <LiveMarket asset={st.config.asset} />
           <ScoreCard />
+          <TournamentCard />
           <div class="grid" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(320px, 1fr)', alignItems: 'start' }}>
             <CurrentOp st={st} nowSec={nowSec} />
             <AccountCard />

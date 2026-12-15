@@ -32,6 +32,7 @@ import { SimulatedSignalSource, type LiquidationFeed, type SignalSource } from '
 import { SignalRecorder } from './recorder';
 import { ForecastService } from './forecast';
 import { PretrainedService } from './pretrained';
+import { TournamentService } from './tournament';
 import type { ExternalModelClient } from '../connectors/externalModel';
 
 export interface CoreOptions {
@@ -85,6 +86,7 @@ export function createCore(o: CoreOptions) {
   const forecast = new ForecastService(ctx, lab, recorder, live);
   const pretrained = new PretrainedService(ctx, o.externalModel ?? null, recorder, lab, o.externalFolder ?? null);
   forecast.pretrained = pretrained;
+  const tournament = new TournamentService(ctx, recorder, forecast, pretrained, () => pilot.config().asset);
   pilot.forecast = async (asset) => {
     const f = await forecast.now(asset);
     if (!f.ok) return null;
@@ -190,6 +192,8 @@ export function createCore(o: CoreOptions) {
     'forecast.now': (a) => forecast.now(a.asset),
     'forecast.score': () => forecast.score(),
     'forecast.retrain': async () => { await forecast.retrain(new Date(ctx.provider.nowSec() * 1000).toISOString().slice(0, 10)); return forecast.score(); },
+    'tournament.status': () => tournament.status(),
+    'tournament.setConfig': (a) => tournament.setConfig(a),
     'pretrained.status': () => pretrained.status(),
     'pretrained.labTest': (a) => pretrained.labTest(a ?? {}),
     'pretrained.evaluate': () => pretrained.evaluate(),
@@ -244,13 +248,17 @@ export function createCore(o: CoreOptions) {
   };
 
   return {
-    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, recorder, forecast, pretrained, paper, data, updates, status, handlers,
+    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, recorder, forecast, pretrained, tournament, paper, data, updates, status, handlers,
     /** Un paso del programador: marcador/medición y piloto de prueba en paralelo (cada uno con su propio cerrojo). */
     async tick() {
       forecast.tick();
-      const [fw, pl, rc] = await Promise.all([forward.tick(), pilot.tick(), recorder.tick().catch((e) => { ctx.log('warn', `recolector: ${(e as Error).message}`); return { recorded: 0, resolved: 0 }; })]);
+      const [fw, pl, rc, tn] = await Promise.all([
+        forward.tick(), pilot.tick(),
+        recorder.tick().catch((e) => { ctx.log('warn', `recolector: ${(e as Error).message}`); return { recorded: 0, resolved: 0 }; }),
+        tournament.tick().catch((e) => { ctx.log('warn', `torneo: ${(e as Error).message}`); return { bought: 0, resolved: 0 }; }),
+      ]);
       // La liquidación ocurre en forward.tick (en paralelo): se copia al registro del piloto al terminar ambos.
-      return { ...fw, pilot: { ...pl, synced: pl.synced + pilot.sync() }, recorder: rc };
+      return { ...fw, pilot: { ...pl, synced: pl.synced + pilot.sync() }, recorder: rc, tournament: tn };
     },
     setProvider(p: MarketProvider) {
       ctx.provider = p;

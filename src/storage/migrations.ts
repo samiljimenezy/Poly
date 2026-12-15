@@ -418,6 +418,47 @@ CREATE TABLE signal_pending (
 CREATE INDEX idx_signal_pending_window ON signal_pending(data_mode, window_start);
 `,
   },
+  {
+    version: 10,
+    name: 'torneo_de_pilotos',
+    sql: `
+CREATE TABLE tournament_trades (
+  id TEXT PRIMARY KEY,
+  data_mode TEXT NOT NULL CHECK (data_mode IN ('simulado','real')),
+  pilot TEXT NOT NULL CHECK (pilot IN ('A','B','C','D','E')),
+  asset TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  window_start_utc TEXT NOT NULL,
+  window_end_utc TEXT NOT NULL,
+  decided_at_utc TEXT NOT NULL,
+  side TEXT NOT NULL CHECK (side IN ('Up','Down')),
+  token_id TEXT,
+  avg_price TEXT NOT NULL,
+  shares TEXT NOT NULL,
+  cost TEXT NOT NULL,
+  fee TEXT NOT NULL,
+  p_used REAL NOT NULL,
+  edge_pts REAL,
+  reason TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL CHECK (status IN ('abierta','ganada','perdida','sin_resolucion')),
+  payout TEXT,
+  pnl TEXT,
+  resolved_at_utc TEXT,
+  UNIQUE (data_mode, pilot, slug)
+);
+CREATE INDEX idx_tournament_time ON tournament_trades(data_mode, pilot, decided_at_utc);
+CREATE TABLE arb_events (
+  id TEXT PRIMARY KEY,
+  data_mode TEXT NOT NULL CHECK (data_mode IN ('simulado','real')),
+  asset TEXT NOT NULL,
+  slug TEXT NOT NULL,
+  start_utc TEXT NOT NULL,
+  end_utc TEXT,
+  best_cost REAL NOT NULL
+);
+CREATE INDEX idx_arb_time ON arb_events(data_mode, start_utc);
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;
