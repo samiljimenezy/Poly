@@ -5,7 +5,7 @@
  */
 import { hashString, mulberry32 } from '../shared/rng';
 import type { ClosedMarketFilter, EventFilter, MarketProvider } from './polymarket';
-import { decodeId, simBook, simEvent, simKlines, simPrice, simTokenHistory } from './fixtures-updown';
+import { decodeId, simBook, simEvent, simKlines, simPrice, simTokenHistory, simTrades } from './fixtures-updown';
 import { parseUpDownSlug, UPDOWN_INTERVALS, type UpDownAsset } from './updown';
 
 type Raw = Record<string, unknown>;
@@ -202,6 +202,10 @@ export class FixtureProvider implements MarketProvider {
 
   async getReferenceKlines(asset: UpDownAsset, startSec: number, endSec: number) {
     return simKlines(asset, startSec, endSec, this.clock());
+  }
+
+  async getTrades(conditionId: string, limit: number) {
+    return simTrades(conditionId, this.clock(), limit);
   }
 
   async getReferenceSeconds(asset: UpDownAsset, startSec: number, endSec: number) {

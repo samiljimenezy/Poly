@@ -8,7 +8,7 @@ import Decimal from 'decimal.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { call } from '../api';
 import type { Nav } from '../main';
-import type { AccountView, LiveBookSide, LiveSnapshot, PilotAsset } from '../../shared/contracts';
+import type { AccountView, LiveBookSide, LiveSnapshot, LiveTrade, PilotAsset } from '../../shared/contracts';
 import type { PilotRow, PilotService } from '../../services/pilot';
 import { Badge, Card, Field, Icon, Loading, Modal, Notice, PageHeader, Seg, useToast } from '../ui';
 import { UpDownTechnical } from './UpDown';
@@ -556,6 +556,7 @@ function LiveMarket({ asset }: { asset: PilotAsset }) {
           </div>
           <PriceChart snap={snap} nowSec={nowSec} />
           {snap.price_note && <div class="tiny warnc">{snap.price_note}</div>}
+          <TradesTable trades={snap.trades} />
         </div>
 
         <div class="stack" style={{ gap: 10 }}>
@@ -578,7 +579,7 @@ function LiveMarket({ asset }: { asset: PilotAsset }) {
             <Seg value={bookSide} options={[['up', 'Up · SUBE'], ['down', 'Down · BAJA']]} onChange={setBookSide} />
           </div>
           <OrderBookTable side={book} />
-          <div class="tiny dim">{snap.books_at_utc ? `Libro a las ${snap.books_at_utc.slice(11, 19)} UTC` : 'Sin libro (ventana cerrada o no publicada)'}{snap.errors.length ? ` · ${snap.errors.join(' · ')}` : ''}</div>
+          <div class="tiny dim">{snap.books_at_utc ? `Libro a las ${snap.books_at_utc.slice(11, 19)} UTC · ${snap.books_source === 'ws' ? 'en tiempo real (canal de Polymarket)' : snap.data_mode === 'simulado' ? 'simulado' : 'consultado cada segundo'}` : 'Sin libro (ventana cerrada o no publicada)'}{snap.errors.length ? ` · ${snap.errors.join(' · ')}` : ''}</div>
         </div>
       </div>
     </section>
@@ -662,5 +663,32 @@ function PriceChart({ snap, nowSec }: { snap: LiveSnapshot; nowSec: number }) {
       <rect x={W - pad.r + 2} y={Y(last.price) - 11} width={pad.r - 4} height="22" rx="5" fill={col} />
       <text x={W - pad.r + 6} y={Y(last.price) + 4} font-size="12" font-weight="700" fill="#0B1018">{usdPrice(last.price)}</text>
     </svg>
+  );
+}
+
+function TradesTable({ trades }: { trades: LiveTrade[] }) {
+  return (
+    <div class="stack" style={{ gap: 6 }}>
+      <div class="row between"><span style={{ fontWeight: 600 }}>Últimas operaciones en Polymarket</span><span class="tiny dim">lo que la gente acaba de comprar y vender en esta ventana</span></div>
+      {trades.length === 0 ? <div class="small muted">Todavía no hay operaciones en esta ventana.</div> : (
+        <div class="tbl-wrap" style={{ maxHeight: 260, overflowY: 'auto' }}>
+          <table class="tbl">
+            <thead><tr><th>Hora (UTC)</th><th>Resultado</th><th>Operación</th><th class="num">Precio</th><th class="num">Participaciones</th><th class="num">Total</th></tr></thead>
+            <tbody>
+              {trades.map((t, i) => (
+                <tr key={`${t.t_ms}-${i}`}>
+                  <td class="small nowrap">{new Date(t.t_ms).toISOString().slice(11, 19)}</td>
+                  <td class={`small ${t.outcome === 'Up' ? 'pos' : 'neg'}`}>{t.outcome === 'Up' ? '▲ Up' : '▼ Down'}</td>
+                  <td class="small">{t.side === 'BUY' ? 'compró' : 'vendió'}</td>
+                  <td class="num small">{cents(t.price)}</td>
+                  <td class="num small">{Number(t.size).toLocaleString('es-ES', { maximumFractionDigits: 2 })}</td>
+                  <td class="num small">${(Number(t.size) * Number(t.price)).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }

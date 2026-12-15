@@ -7,8 +7,9 @@
 import Decimal from 'decimal.js';
 import { normalizeBook } from '../connectors/normalize';
 import type { PriceFeed } from '../connectors/rtds';
+import type { MarketFeed } from '../connectors/clobws';
 import { normalizeUpDownEvent, updownSlug, windowStartFor, type UpDownAsset, type UpDownWindow } from '../connectors/updown';
-import type { LiveBookSide, LivePriceSource, LiveSnapshot, LiveTick, OrderBook } from '../shared/contracts';
+import type { LiveBookSide, LivePriceSource, LiveSnapshot, LiveTick, LiveTrade, OrderBook } from '../shared/contracts';
 import { nowIso, type ServiceContext } from './context';
 
 const WINDOW = 300;
@@ -52,8 +53,9 @@ export class LiveService {
   private windows = new Map<string, { w: UpDownWindow | null; at: number }>();
   private books = new Map<string, { books: OrderBook[]; at: number; iso: string }>();
   private rest = new Map<string, { ticks: LiveTick[]; at: number }>();
+  private tradesCache = new Map<string, { trades: LiveTrade[]; at: number }>();
 
-  constructor(private ctx: ServiceContext, private feed?: PriceFeed) {}
+  constructor(private ctx: ServiceContext, private feed?: PriceFeed, private market?: MarketFeed) {}
 
   private get simulated() {
     return this.ctx.provider.source === 'fixture-simulado';
@@ -71,16 +73,28 @@ export class LiveService {
     return w;
   }
 
-  private async bookPair(w: UpDownWindow): Promise<{ books: OrderBook[]; iso: string } | null> {
+  private async bookPair(w: UpDownWindow): Promise<{ books: OrderBook[]; iso: string; source: 'ws' | 'rest' } | null> {
     if (!w.up_token_id || !w.down_token_id) return null;
+    // Canal en tiempo real: si tiene ambos libros al día (≤ 60 s sin cambios es normal en un mercado quieto), se usan.
+    if (this.market && !this.simulated) {
+      this.market.want([w.up_token_id, w.down_token_id]);
+      const st = this.market.status();
+      const a = this.market.book(w.up_token_id);
+      const b = this.market.book(w.down_token_id);
+      if (st.connected && a && b) {
+        const iso = new Date(Math.max(a.updated_ms, b.updated_ms)).toISOString();
+        const toBook = (x: typeof a): OrderBook => normalizeBook({ asset_id: x.asset_id, bids: x.bids, asks: x.asks }, x.asset_id, iso, 'clob');
+        return { books: [toBook(a), toBook(b)], iso, source: 'ws' };
+      }
+    }
     const key = `${w.up_token_id},${w.down_token_id}`;
     const nowMs = Date.now();
     const c = this.books.get(key);
-    if (c && nowMs - c.at < 800) return c;
+    if (c && nowMs - c.at < 800) return { ...c, source: 'rest' };
     const raw = await this.ctx.provider.getBooks([w.up_token_id, w.down_token_id]);
     const iso = nowIso(this.ctx);
     const books = (raw as Raw[]).map((b) => normalizeBook(b, String(b.asset_id ?? ''), iso, this.simulated ? 'fixture-simulado' : 'clob'));
-    const v = { books, at: nowMs, iso };
+    const v = { books, at: nowMs, iso, source: 'rest' as const };
     this.books.set(key, v);
     if (this.books.size > 10) this.books.delete(this.books.keys().next().value!);
     return v;
@@ -100,6 +114,41 @@ export class LiveService {
     return ticks;
   }
 
+  /** Operaciones públicas de la ventana: Data API cada ~5 s + las que llegan por el canal en tiempo real. */
+  private async recentTrades(w: UpDownWindow, start: number): Promise<LiveTrade[]> {
+    const outcomeOf = (token: unknown, outcome: unknown): 'Up' | 'Down' | null =>
+      token === w.up_token_id || outcome === 'Up' ? 'Up' : token === w.down_token_id || outcome === 'Down' ? 'Down' : null;
+    let api: LiveTrade[] = [];
+    if (w.condition_id) {
+      const c = this.tradesCache.get(w.condition_id);
+      const nowMs = Date.now();
+      if (c && nowMs - c.at < 5000) api = c.trades;
+      else {
+        const raw = await this.ctx.provider.getTrades(w.condition_id, 50);
+        api = raw.flatMap((r) => {
+          const o = outcomeOf(r.token_id, r.outcome);
+          const t = Number(r.timestamp);
+          const px = Number(r.price);
+          const sz = Number(r.size);
+          if (!o || !Number.isFinite(t) || !(px > 0 && px < 1) || !(sz > 0)) return []; // nada imposible en pantalla
+          return [{ t_ms: t < 1e12 ? t * 1000 : t, outcome: o, side: r.side === 'SELL' ? 'SELL' as const : 'BUY' as const, price: String(r.price), size: String(r.size), source: this.simulated ? 'simulado' as const : 'data-api' as const }];
+        });
+        this.tradesCache.set(w.condition_id, { trades: api, at: nowMs });
+        if (this.tradesCache.size > 10) this.tradesCache.delete(this.tradesCache.keys().next().value!);
+      }
+    }
+    const ws: LiveTrade[] = this.market && !this.simulated && w.up_token_id && w.down_token_id
+      ? this.market.trades([w.up_token_id, w.down_token_id], start * 1000).map((t) => ({ t_ms: t.t_ms, outcome: t.asset_id === w.up_token_id ? 'Up' : 'Down', side: t.side, price: t.price, size: t.size, source: 'ws' }))
+      : [];
+    // Sin duplicar: una operación del canal y la misma de la Data API coinciden en resultado, precio, tamaño y segundo.
+    const key = (t: LiveTrade) => `${t.outcome}|${Number(t.price)}|${Number(t.size)}|${Math.floor(t.t_ms / 1000)}`;
+    const seen = new Set(ws.map(key));
+    return [...ws, ...api.filter((t) => !seen.has(key(t)))]
+      .filter((t) => t.t_ms >= start * 1000 && Number(t.size) > 0 && Number(t.price) > 0 && Number(t.price) < 1)
+      .sort((a, b) => b.t_ms - a.t_ms)
+      .slice(0, 30);
+  }
+
   async snapshot(asset: UpDownAsset): Promise<LiveSnapshot> {
     const now = this.ctx.provider.nowSec();
     const start = windowStartFor(now, '5m');
@@ -117,7 +166,10 @@ export class LiveService {
 
     const w = await safe('ventana', () => this.window(slug, now));
     if (!w && !errors.length) errors.push('Polymarket aún no publicó esta ventana');
-    const bp = w && w.status === 'abierta' ? await safe('libro de órdenes', () => this.bookPair(w)) : null;
+    const [bp, trades] = await Promise.all([
+      w && w.status === 'abierta' ? safe('libro de órdenes', () => this.bookPair(w)) : Promise.resolve(null),
+      w ? safe('últimas operaciones', () => this.recentTrades(w, start)) : Promise.resolve(null),
+    ]);
     const up = w ? side(bp?.books.find((b) => b.token_id === w.up_token_id), w.up_indicative) : null;
     const down = w ? side(bp?.books.find((b) => b.token_id === w.down_token_id), w.down_indicative) : null;
 
@@ -172,6 +224,8 @@ export class LiveService {
       down,
       market_p_up: mid !== null ? Number(mid) : null,
       books_at_utc: bp?.iso ?? null,
+      books_source: bp?.source ?? null,
+      trades: trades ?? [],
       errors,
     };
   }

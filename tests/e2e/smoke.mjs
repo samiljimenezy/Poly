@@ -37,6 +37,9 @@ await win.waitForSelector('section:has-text("En vivo en Polymarket") th:has-text
 await win.waitForSelector('section:has-text("En vivo en Polymarket") .tiny:has-text("Libro a las")');
 const liveTxt = await win.locator('section:has-text("En vivo en Polymarket")').first().innerText();
 ok('En vivo: precio actual, precio a superar, Up/Down en ¢ y libro de órdenes', /Precio actual/.test(liveTxt) && /Precio a superar/.test(liveTxt) && /¢/.test(liveTxt) && /Libro de órdenes/.test(liveTxt) && /participaciones/i.test(liveTxt), liveTxt.replace(/\s+/g, ' ').slice(0, 1200));
+await win.waitForSelector('section:has-text("En vivo en Polymarket") :text("Últimas operaciones en Polymarket")');
+const tradeRows = await win.locator('section:has-text("En vivo en Polymarket") .tbl-wrap:has(th:has-text("Operación")) tbody tr').count();
+ok('En vivo: últimas operaciones de la ventana (quién compra y vende)', tradeRows > 0, `${tradeRows} operaciones`);
 const p1 = await win.locator('section:has-text("En vivo en Polymarket") .outcome-card:has-text("Precio actual") b').first().innerText();
 await win.waitForTimeout(2500);
 const p2 = await win.locator('section:has-text("En vivo en Polymarket") .outcome-card:has-text("Precio actual") b').first().innerText();

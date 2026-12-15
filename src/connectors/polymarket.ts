@@ -47,6 +47,11 @@ export interface MarketProvider {
   getReferenceKlines(asset: UpDownAsset, startSec: number, endSec: number): Promise<Kline[]>;
   /** Precios por segundo del subyacente en [start, end), para reproducir los promedios (TWAP) de inicio y cierre. */
   getReferenceSeconds(asset: UpDownAsset, startSec: number, endSec: number): Promise<SecondPrice[]>;
+  /**
+   * Operaciones públicas recientes de un mercado (Data API v2 `/v2/trades?condition=`), más recientes primero.
+   * Sin cuenta. Campos usados: side, token_id, size, price, timestamp (s), outcome.
+   */
+  getTrades(conditionId: string, limit: number): Promise<Raw[]>;
   /** Reloj de la fuente (s). */
   nowSec(): number;
 }
@@ -123,6 +128,12 @@ export class PolymarketProvider implements MarketProvider {
       if (e instanceof ConnectorError && e.kind === 'http' && e.status === 404) return null;
       throw e;
     }
+  }
+
+  async getTrades(conditionId: string, limit: number) {
+    const r = await this.http.getJson<Raw>(`${DATA_API}/v2/trades${qs({ condition: conditionId, limit, taker_only: true })}`);
+    if (!r || !Array.isArray(r.data)) throw new ConnectorError('parse', 'Respuesta de /v2/trades sin campo "data"', 200, `${DATA_API}/v2/trades`);
+    return r.data as Raw[];
   }
 
   async getPriceHistoryRange(tokenId: string, startSec: number, endSec: number, bucketSeconds: number) {

@@ -21,6 +21,7 @@ import { Cache } from './context';
 import { PilotService } from './pilot';
 import { LiveService } from './live';
 import type { PriceFeed } from '../connectors/rtds';
+import type { MarketFeed } from '../connectors/clobws';
 
 export interface CoreOptions {
   db: Db;
@@ -31,6 +32,8 @@ export interface CoreOptions {
   onProgress?: (task: string, done: number, total: number) => void;
   /** Precio en vivo (RTDS de Polymarket). Sin él se usa REST. */
   feed?: PriceFeed;
+  /** Libro y operaciones en tiempo real (canal de mercado CLOB). Sin él, REST. */
+  marketFeed?: MarketFeed;
 }
 
 export function createCore(o: CoreOptions) {
@@ -50,7 +53,7 @@ export function createCore(o: CoreOptions) {
   const measure = new MeasureService(ctx);
   const forward = new ForwardTester(ctx, paper, measure);
   const pilot = new PilotService(ctx, paper, forward);
-  const live = new LiveService(ctx, o.feed);
+  const live = new LiveService(ctx, o.feed, o.marketFeed);
   pilot.init();
   pilot.init082();
   // 0.8.1: la caché HTTP no debe inflar la base (llegó a 70 MB que se reescribían en cada guardado).

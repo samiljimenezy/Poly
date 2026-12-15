@@ -1,12 +1,12 @@
 /**
- * Contratos de datos compartidos — versión 1.11.0 (ver docs/CONTRATOS.md).
+ * Contratos de datos compartidos — versión 1.12.0 (ver docs/CONTRATOS.md).
  * Reglas:
  *  - Fechas: ISO 8601 en UTC con sufijo Z (`*_utc`).
  *  - Importes y precios finales: string decimal (nunca float binario). Moneda: USDC.
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.11.0';
+export const CONTRACT_VERSION = '1.12.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -444,5 +444,21 @@ export interface LiveSnapshot {
   /** Probabilidad de Up según el mercado (punto medio de Up; si falta, indicativo). */
   market_p_up: number | null;
   books_at_utc: IsoUtc | null;
+  /** 1.12.0: de dónde sale el libro: canal en tiempo real (`ws`) o consulta cada segundo (`rest`). */
+  books_source: 'ws' | 'rest' | null;
+  /** 1.12.0: operaciones públicas recientes de esta ventana (más recientes primero, máx. 30). */
+  trades: LiveTrade[];
   errors: string[];
+}
+
+/** Operación pública casada en Polymarket (sin datos de quién la hizo). */
+export interface LiveTrade {
+  t_ms: number;
+  outcome: 'Up' | 'Down';
+  /** Lado del que tomó la operación (taker): BUY = compró ese resultado, SELL = lo vendió. */
+  side: 'BUY' | 'SELL';
+  price: DecimalString;
+  size: DecimalString;
+  /** `ws` = canal en tiempo real; `data-api` = /v2/trades; `simulado` = demostración. */
+  source: 'ws' | 'data-api' | 'simulado';
 }

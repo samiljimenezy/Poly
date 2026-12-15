@@ -108,6 +108,7 @@ export function simEvent(asset: UpDownAsset, interval: UpDownInterval, start: nu
       outcomes: JSON.stringify(['Up', 'Down']),
       outcomePrices: JSON.stringify([String(up), String(+(1 - up).toFixed(2))]),
       clobTokenIds: JSON.stringify([`${id}1`, `${id}2`]),
+      conditionId: `0xsim${id}`,
       version: 'v1',
       active: !closed,
       closed,
@@ -165,5 +166,24 @@ export function simTokenHistory(tokenId: string, from: number, to: number, bucke
 export function simKlines(asset: UpDownAsset, from: number, to: number, nowSec: number): Kline[] {
   const out: Kline[] = [];
   for (let t = Math.floor(from / 60) * 60; t < Math.min(to, nowSec - 60); t += 60) out.push({ t, open: simPrice(asset, t), close: simPrice(asset, t + 60) });
+  return out;
+}
+
+/** Operaciones simuladas de una ventana (demostración): ~1 cada 7 s, precio cerca del justo. Más recientes primero. */
+export function simTrades(conditionId: string, nowSec: number, limit: number): Raw[] {
+  const d = decodeId(conditionId.replace(/^0xsim/, ''));
+  if (!d) return [];
+  const end = d.start + (d.interval === '5m' ? 300 : 900);
+  const out: Raw[] = [];
+  for (let t = Math.min(nowSec, end) - 1; t >= d.start && out.length < limit; t--) {
+    const h = hashString(`${conditionId}-${t}`) >>> 0; // sin signo: tamaños y lados siempre válidos
+    if (h % 7 !== 0) continue;
+    const upFair = simUpPrice(d.asset, d.start, end, t);
+    const isUp = h % 2 === 0;
+    const fair = isUp ? upFair : 1 - upFair;
+    const side = (h >>> 3) % 3 === 0 ? 'SELL' : 'BUY';
+    const price = Math.min(0.99, Math.max(0.01, Math.round((fair + (side === 'BUY' ? 0.01 : -0.01)) * 100) / 100));
+    out.push({ side, token_id: `${encodeMarketId(d.asset, d.interval, d.start)}${isUp ? 1 : 2}`, size: 5 + ((h >>> 5) % 200), price, timestamp: t, outcome: isUp ? 'Up' : 'Down', outcome_index: isUp ? 0 : 1 });
+  }
   return out;
 }

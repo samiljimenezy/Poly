@@ -20,6 +20,7 @@ import { createLogger } from './log';
 import { schemas, type Method } from './ipc-schemas';
 import { inspectInstaller, scanInstallers } from '../updates/localInstaller';
 import { RtdsPriceFeed } from '../connectors/rtds';
+import { ClobMarketFeed } from '../connectors/clobws';
 
 declare const __APP_VERSION__: string;
 declare const __BUILD_DATE__: string;
@@ -139,13 +140,16 @@ async function start() {
 
   // Precio en vivo de Polymarket (sólo se conecta cuando la pantalla lo pide y la fuente es real).
   const feed = new RtdsPriceFeed({ log: (m) => log('warn', m) });
-  app.on('before-quit', () => feed.close());
+  // Libro y operaciones en tiempo real (canal público de mercado del CLOB).
+  const marketFeed = new ClobMarketFeed({ log: (m) => log('warn', m) });
+  app.on('before-quit', () => { feed.close(); marketFeed.close(); });
   core = createCore({
     db,
     provider: new FixtureProvider(),
     appVersion: APP_VERSION,
     log,
     feed,
+    marketFeed,
     onProgress: (task, done, total) => win?.webContents.send('poly:progress', { task, done, total }),
   });
   // --demo / POLY_DEMO=1 sólo fijan el ajuste inicial; luego se puede cambiar desde Ajustes.

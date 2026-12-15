@@ -201,3 +201,9 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - Nadie vende (opción `no_seller`, por defecto `assume`): compra en el momento programado a un **precio supuesto pesimista** — 0,99, o la mejor compra + 0,001 si ya está en 0,99 (máx. 0,999) —, con comisión, y la marca `fill_mode = 'supuesto'`. Es el peor precio razonable: el resultado no sale mejor de lo que sería posible. El historial, los detalles, el contador del panel y la exportación lo distinguen; en Polymarket real esa compra no habría sido posible en ese momento. Con `wait` se mantiene el comportamiento de 0.8.2 (reintentar hasta 10 s antes del cierre y, sin vendedor, no comprar).
 - Migración v7: `pilot_decisions.fill_mode` (`libro`|`parcial`|`supuesto`); las compras anteriores se marcan `libro` o `parcial`. Probado con la base real del usuario (v6 → v7: 4 compras marcadas, 37 intentos intactos, configuración conservada).
 
+## D36 · Conexiones públicas de Polymarket necesarias (2026-12-15, 0.10.0, contrato 1.12.0)
+- Petición del usuario: conectar todas las conexiones necesarias. Se añaden las dos públicas que completan el bloque en vivo: el **canal de mercado en tiempo real** del CLOB (libro y operaciones al instante) y **`/v2/trades`** de la Data API (últimas operaciones de la ventana).
+- El libro del canal sustituye a `POST /books` mientras el canal esté conectado y tenga los dos libros; si no, se vuelve al REST (cada segundo). La pantalla dice cuál se usa. Las operaciones del canal y de la Data API se combinan sin duplicar.
+- No se usan, a propósito: canal de usuario, órdenes, RFQ, relayer y PolyBolt (cuenta o billetera, D2); deportes, perps y bridge (no aplican a Up/Down).
+- Todo en memoria (D34): nada de esto escribe en la base. Las operaciones imposibles (tamaño ≤ 0 o precio fuera de (0,1)) se descartan.
+

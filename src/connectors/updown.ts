@@ -62,6 +62,8 @@ export interface UpDownWindow {
   end_sec: number;
   event_id: string;
   market_id: string;
+  /** conditionId del mercado (para operaciones públicas en la Data API). */
+  condition_id?: string;
   title: string;
   status: 'futura' | 'abierta' | 'cerrada' | 'resuelta';
   up_token_id?: string;
@@ -117,6 +119,7 @@ export function normalizeUpDownEvent(e: Raw, slug: string, nowSec: number): UpDo
     end_utc: new Date(endSec * 1000).toISOString(),
     event_id: String(e.id ?? ''),
     market_id: String(market.id ?? ''),
+    condition_id: typeof market.conditionId === 'string' && market.conditionId ? market.conditionId : undefined,
     title: String(e.title ?? market.question ?? slug),
     status,
     up_token_id: ok ? tokens[iUp] : undefined,
