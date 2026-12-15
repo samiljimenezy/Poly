@@ -11,7 +11,7 @@
  * Las filas pendientes viven en SQLite (`signal_pending`, sobreviven a un reinicio); las completas, en archivos
  * comprimidos por día (fuera de la base). Nada de esto compra ni vende.
  */
-import { CHECKPOINTS, computeFeatures, flow, priceAt, sigmaAt, windowOutcome, WINDOW_SECONDS, type FeatureRow, type Series } from '../analytics/features';
+import { ALL_FEATURES, CHECKPOINTS, computeFeatures, flow, priceAt, sigmaAt, windowOutcome, WINDOW_SECONDS, type FeatureRow, type Series } from '../analytics/features';
 import { normalizeUpDownEvent, updownSlug } from '../connectors/updown';
 import { SIG_ASSETS, type CalendarEvent, type Candle, type Headline, type LiquidationFeed, type SigAsset, type SignalSource } from '../connectors/signals';
 import type { PriceFeed } from '../connectors/rtds';
@@ -412,6 +412,24 @@ export class SignalRecorder {
     let n = 0;
     for (const a of SIG_ASSETS) for (const d of this.store.liveDays(this.simulated, a)) n += this.store.readLive(this.simulated, a, d).length;
     this.totalCache = { at: now, n };
+    return n;
+  }
+
+  /** Todas las filas en vivo como CSV (una fila por moneda, ventana y momento). */
+  exportCsv(): string {
+    const rows = this.liveRows();
+    if (!rows.length) return '';
+    const ex = Object.keys(rows[0]!.extra) as (keyof LiveSignalExtra)[];
+    const head = ['asset', 'slug', 'window_start_utc', 'seconds_left', 'p_base', 'p_model', 'p_pretrained', 'market_p_up', 'y_up', 'official', 'move_bps', ...ALL_FEATURES, ...ex];
+    const f = (v: unknown) => (v === null || v === undefined ? '' : typeof v === 'number' ? String(Math.round(v * 1e6) / 1e6) : String(v));
+    return [head.join(','), ...rows.map((r) => [r.asset, r.slug, iso(r.start), r.left, r.p_base, r.p_model, r.p_pretrained ?? null, r.market_p_up, r.y, r.official ? 1 : 0, r.move_bps, ...ALL_FEATURES.map((_, i) => r.x[i] ?? null), ...ex.map((k) => r.extra[k])].map(f).join(','))].join('\n');
+  }
+
+  /** Limpieza: pendientes de más de 48 h (Polymarket nunca publicó y ya no hay precios para reconstruir) se descartan. */
+  prune(): number {
+    const cut = this.ctx.provider.nowSec() - 48 * 3600;
+    const n = Number(this.ctx.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM signal_pending WHERE window_start < ?', [cut])?.n ?? 0);
+    if (n) { this.ctx.db.run('DELETE FROM signal_pending WHERE window_start < ?', [cut]); this.ctx.log('info', `recolector: ${n} filas pendientes de hace más de 48 h descartadas`); }
     return n;
   }
 

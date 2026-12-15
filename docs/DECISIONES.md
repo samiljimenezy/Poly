@@ -254,3 +254,11 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - E «cazador»: sólo si el precio se movió ≥ 1 desviación en 10 s y el precio medio de Up en Polymarket lleva ≥ 10 s sin cambiar; ventaja ≥ 5 puntos con el modelo base. Es la idea de los bots rápidos a escala de POLY (pasos de 5 s), no arbitraje de milisegundos.
 - Up + Down < 1 USD con comisión: se registra el evento (`arb_events`) y su duración; no se compra.
 - Semáforo por piloto: gris con < 300 compras resueltas; verde si el margen al 95 % de la ganancia por dólar queda por encima de 0; rojo si pierde (o, desde 30 compras, si pierde con claridad).
+
+## D43 · Calidad (2026-12-15, 0.16.0, sin cambio de esquema)
+- Fase 6. Mantenimiento al arrancar: pendientes del recolector con más de 48 h se descartan (ya no hay precios para reconstruirlos) y los eventos «Up + Down < 1» de más de 90 días se borran. Las filas en vivo resueltas se conservan (son pequeñas y no se pueden volver a descargar).
+- Exportación completa: «Exportar todo» incluye las tablas nuevas (Laboratorio, modelos, pendientes, torneo, eventos) y se vuelven a importar; nuevos CSV de señales en vivo y del torneo.
+- Pantalla Up/Down ordenada: piloto → pronóstico → operación y cuenta → mercado en vivo → marcador → torneo → historial; lo técnico, plegado.
+- Prueba de actualización con una base REAL creada por 0.10.0 (`tests/fixtures/db-app-0.10.0.sqlite`, esquema v7) además de 0.1.0 y 0.7.0.
+- Guía de usuario: `docs/GUIA_USUARIO.md`.
+- Prueba larga: aquí sólo se puede acelerar (app real en modo demostración bajo xvfb, midiendo memoria); los 14 días seguidos son en el PC del usuario.

@@ -106,6 +106,11 @@ export function createCore(o: CoreOptions) {
     }
   }
   const data = new DataService(ctx);
+  // 0.16.0: mantenimiento al arrancar (lo pendiente imposible de resolver y los eventos viejos no crecen sin límite).
+  try {
+    recorder.prune();
+    o.db.run('DELETE FROM arb_events WHERE start_utc < ?', [new Date(ctx.now().getTime() - 90 * 86400_000).toISOString()]);
+  } catch (e) { ctx.log('warn', `mantenimiento: ${(e as Error).message}`); }
   const updates = new UpdateService(new NoRemoteChannel(), o.appVersion);
   const status = { last_ok_utc: null as string | null, last_error: null as string | null, last_error_utc: null as string | null };
 

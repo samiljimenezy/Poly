@@ -127,3 +127,34 @@ describe('actualización real 0.7.0 (esquema v5) → 0.8.0 (v6)', () => {
     db.close();
   });
 });
+
+describe('actualización real 0.10.0 (esquema v7) → última', () => {
+  it('migra con copia previa, conserva cuenta, piloto e historial, y el piloto pasa a «sólo con ventaja» con aviso', async () => {
+    const dir = tmp();
+    const file = path.join(dir, 'poly.sqlite');
+    fs.copyFileSync(path.join(__dirname, 'fixtures', 'db-app-0.10.0.sqlite'), file);
+    const db = await Db.open({ filePath: file, migrations: MIGRATIONS, appVersion: 'test' });
+    expect(db.migratedFrom).toBe(7);
+    expect(db.schemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+    expect(path.basename(db.lastBackupPath!)).toMatch(new RegExp(`antes-de-migrar-v7-a-v${LATEST_SCHEMA_VERSION}`));
+    for (const t of ['lab_runs', 'models', 'signal_pending', 'tournament_trades', 'arb_events']) expect(Number(db.get<{ n: number }>(`SELECT COUNT(*) n FROM ${t}`)!.n)).toBe(0);
+    const dec = db.all<{ status: string }>('SELECT status FROM pilot_decisions');
+    expect(dec).toHaveLength(1);
+    const { FixtureProvider } = await import('../src/connectors/fixtures');
+    const { createCore } = await import('../src/services/core');
+    const core = createCore({ db, provider: new FixtureProvider(), appVersion: 'test', labDir: dir });
+    const c = core.pilot.config();
+    expect(c.enabled).toBe(true);
+    expect(c.percent).toBe(11);
+    expect(c.strategy).toBe('ventaja');
+    expect(core.pilot.notice()).toMatch(/0\.11\.0/);
+    expect(core.pilot.history({ limit: 10 })).toHaveLength(1);
+    const v = await core.paper.view();
+    expect(Number(v.contributed)).toBe(10);
+    // Exportar todo incluye las tablas nuevas y se puede volver a importar.
+    const bundle = core.data.exportAll();
+    expect(Object.keys(bundle.tables)).toEqual(expect.arrayContaining(['tournament_trades', 'lab_runs', 'models']));
+    core.data.importAll(bundle);
+    expect(core.pilot.history({ limit: 10 })).toHaveLength(1);
+  });
+});

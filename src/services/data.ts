@@ -3,9 +3,9 @@ import { LATEST_SCHEMA_VERSION } from '../storage/migrations';
 import type { ServiceContext } from './context';
 import { nowIso } from './context';
 
-export const EXPORT_TABLES = ['watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'measure_runs', 'measure_checks', 'pilot_decisions', 'settings'] as const;
+export const EXPORT_TABLES = ['watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'measure_runs', 'measure_checks', 'pilot_decisions', 'lab_runs', 'models', 'signal_pending', 'tournament_trades', 'arb_events', 'settings'] as const;
 // Orden de inserción respetando claves foráneas.
-const IMPORT_ORDER = ['settings', 'watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'measure_runs', 'measure_checks', 'pilot_decisions'] as const;
+const IMPORT_ORDER = ['settings', 'watchlist', 'notes', 'market_snapshots', 'rules_snapshots', 'rules_interpretations', 'analyses', 'paper_trades', 'resolutions', 'datasets', 'backtest_runs', 'updown_predictions', 'paper_accounts', 'paper_ledger', 'paper_positions', 'measure_runs', 'measure_checks', 'pilot_decisions', 'lab_runs', 'models', 'signal_pending', 'tournament_trades', 'arb_events'] as const;
 
 export interface ExportBundle {
   format: 'poly-export';
@@ -24,8 +24,10 @@ export class DataService {
     return { format: 'poly-export', schema_version: this.ctx.db.schemaVersion(), app_version: this.ctx.appVersion, exported_at_utc: nowIso(this.ctx), tables };
   }
 
-  csv(kind: 'analyses' | 'trades' | 'measure'): string {
-    const rows = kind === 'measure'
+  csv(kind: 'analyses' | 'trades' | 'measure' | 'tournament'): string {
+    const rows = kind === 'tournament'
+      ? this.ctx.db.all<Record<string, unknown>>('SELECT data_mode, pilot, asset, slug, window_start_utc, decided_at_utc, side, avg_price, shares, cost, fee, p_used, edge_pts, status, payout, pnl, resolved_at_utc, reason FROM tournament_trades ORDER BY decided_at_utc')
+      : kind === 'measure'
       ? this.ctx.db.all<Record<string, unknown>>('SELECT r.source, r.model_version, c.* FROM measure_checks c JOIN measure_runs r ON r.id = c.run_id ORDER BY c.checked_at_utc')
       : kind === 'analyses'
       ? this.ctx.db.all<Record<string, unknown>>('SELECT id, created_at_utc, market_id, question, outcome_label, user_probability, stake, effective_price, data_source, thesis FROM analyses ORDER BY created_at_utc')

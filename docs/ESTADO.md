@@ -1,6 +1,16 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.15.0 (esquema SQLite v10, contrato 1.17.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.16.0 (esquema SQLite v10, contrato 1.17.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.16.0 — Fase 6 «Calidad» (D43)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Mantenimiento al arrancar (pendientes > 48 h, eventos > 90 días) | ✅ | `src/services/core.ts` |
+| Exportación completa (tablas nuevas) e importación; CSV de señales y de torneo | ✅ | `tests/storage.test.ts` |
+| Actualización desde una base real de 0.10.0 (v7 → v10), además de 0.1.0 y 0.7.0 | ✅ | `tests/storage.test.ts` |
+| Pantalla Up/Down ordenada; guía de usuario | ✅ | `docs/GUIA_USUARIO.md`, E2E |
+| Prueba larga | ✅ acelerada aquí (ver Entregas) · ⏳ 14 días en el PC del usuario | — |
 
 ## Novedades 0.15.0 — Fase 5 «Torneo de pilotos» (D42)
 

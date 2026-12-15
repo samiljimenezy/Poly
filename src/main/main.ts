@@ -338,7 +338,9 @@ async function handle(method: Method, a: any): Promise<unknown> { // eslint-disa
       const def = `poly-${a.kind}-${new Date().toISOString().slice(0, 10)}.${ext}`;
       const r = await dialog.showSaveDialog(win!, { defaultPath: path.join(app.getPath('documents'), def), filters: [{ name: ext.toUpperCase(), extensions: [ext] }] });
       if (r.canceled || !r.filePath) return null;
-      const content = a.kind === 'json' ? JSON.stringify(c.data.exportAll(), null, 2) : c.data.csv(a.kind === 'csv-analyses' ? 'analyses' : a.kind === 'csv-measure' ? 'measure' : 'trades');
+      const content = a.kind === 'json' ? JSON.stringify(c.data.exportAll(), null, 2)
+        : a.kind === 'csv-signals' ? c.recorder.exportCsv()
+        : c.data.csv(a.kind === 'csv-analyses' ? 'analyses' : a.kind === 'csv-measure' ? 'measure' : a.kind === 'csv-tournament' ? 'tournament' : 'trades');
       fs.writeFileSync(r.filePath, a.kind === 'json' ? content : '﻿' + content, 'utf8');
       return r.filePath;
     }

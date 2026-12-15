@@ -114,6 +114,8 @@ export function Settings({ info, onInfo }: { info: AppInfo | null; onInfo: (i: A
         <Card title="Exportar / importar">
           <div class="row wrap">
             <button class="btn" onClick={async () => { const p = await call<string | null>('data.export', { kind: 'json' }); if (p) toast(`Exportado: ${p}`); }}><Icon name="download" />Exportar todo (JSON)</button>
+            <button class="btn" onClick={async () => { const p = await call<string | null>('data.export', { kind: 'csv-signals' }); if (p) toast(`Exportado: ${p}`); }}><Icon name="download" />Señales en vivo (CSV)</button>
+            <button class="btn" onClick={async () => { const p = await call<string | null>('data.export', { kind: 'csv-tournament' }); if (p) toast(`Exportado: ${p}`); }}><Icon name="download" />Torneo de pilotos (CSV)</button>
             <button class="btn" onClick={async () => { try { const r = await call<{ backup: string } | null>('data.import'); if (r) { toast(`Importado. Copia previa: ${r.backup}`); } } catch (e) { toast((e as Error).message, true); } }}><Icon name="upload" />Importar…</button>
           </div>
           <div class="tiny dim mt">La exportación incluye versión de esquema y no contiene secretos (POLY no guarda claves ni billeteras). Importar reemplaza los datos actuales tras crear una copia de seguridad.</div>

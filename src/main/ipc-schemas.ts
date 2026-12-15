@@ -179,7 +179,7 @@ export const schemas = {
   'bt.getRun': z.object({ id }),
   'bt.reproduce': z.object({ id }),
   'bt.defaultStrategy': z.undefined().optional(),
-  'data.export': z.object({ kind: z.enum(['json', 'csv-analyses', 'csv-trades', 'csv-measure']) }),
+  'data.export': z.object({ kind: z.enum(['json', 'csv-analyses', 'csv-trades', 'csv-measure', 'csv-tournament', 'csv-signals']) }),
   'data.import': z.undefined().optional(),
   'data.backup': z.undefined().optional(),
   'settings.get': z.undefined().optional(),

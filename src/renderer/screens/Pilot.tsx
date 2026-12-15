@@ -90,13 +90,13 @@ export function UpDown({ nav }: { nav: Nav }) {
         <div class="stack">
           <PilotPanel st={st} nowSec={nowSec} onChange={load} />
           <ForecastPanel asset={st.config.asset} />
-          <LiveMarket asset={st.config.asset} />
-          <ScoreCard />
-          <TournamentCard />
           <div class="grid" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(320px, 1fr)', alignItems: 'start' }}>
             <CurrentOp st={st} nowSec={nowSec} />
             <AccountCard />
           </div>
+          <LiveMarket asset={st.config.asset} />
+          <ScoreCard />
+          <TournamentCard />
           <History />
           <section class="card">
             <button class="row between" style={{ width: '100%', background: 'none', border: 0, color: 'inherit', cursor: 'pointer', padding: 0 }} onClick={() => setTech(!tech)}>
