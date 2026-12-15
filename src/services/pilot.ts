@@ -43,6 +43,8 @@ const NOTICE_KEY = 'pilot_notice';
 /** 1.13.0: por defecto el piloto sólo compra con ventaja (3 puntos) y nunca por encima de 0,90. */
 export const PILOT_DEFAULT_EDGE_PTS = 3;
 export const PILOT_DEFAULT_MAX_PRICE = '0.90';
+/** Modo «pronóstico»: empieza a mirar 20 s después de abrir (el precio a superar ya está publicado). */
+export const PILOT_FORECAST_FROM = 20;
 
 /** Precio supuesto cuando nadie vende: el peor razonable (0,99, o un poco por encima de la mejor compra si ya está en 0,99). */
 export function assumedPrice(bestBid: string | null | undefined): Decimal {
@@ -65,7 +67,7 @@ export type PilotDisplayState = 'sin_compra' | 'esperando_cierre' | 'esperando_r
 export interface PilotRow extends PilotDecision { display_state: PilotDisplayState }
 
 export function validatePilotConfig(c: Pick<PilotConfig, 'asset' | 'percent' | 'decision_seconds'> & Partial<Pick<PilotConfig, 'strategy' | 'min_edge_pts' | 'max_price'>>) {
-  if (c.strategy !== undefined && c.strategy !== 'siempre' && c.strategy !== 'ventaja') throw new ValidationError('Estrategia no válida: «siempre» o «ventaja».');
+  if (c.strategy !== undefined && c.strategy !== 'siempre' && c.strategy !== 'ventaja' && c.strategy !== 'pronostico') throw new ValidationError('Estrategia no válida: «siempre», «ventaja» o «pronóstico».');
   if (c.min_edge_pts !== undefined && (!Number.isInteger(c.min_edge_pts) || c.min_edge_pts < 0 || c.min_edge_pts > 30)) throw new ValidationError('La ventaja mínima debe ser un número entero de puntos entre 0 y 30.');
   if (c.max_price !== undefined) {
     const m = Number(c.max_price);
@@ -109,6 +111,8 @@ export class PilotService {
   /** Ventanas en las que ya empezó a intentar comprar y espera vendedor o datos (se reintenta cada paso hasta el cierre). */
   private waiting = new Map<string, PilotWaiting>();
   public lastError: { at_utc: string; message: string } | null = null;
+  /** Pronóstico 5 min (0.13.0): probabilidad de SUBE combinada con el mercado. La pone el núcleo. */
+  public forecast: ((asset: PilotAsset, start: number, now: number) => Promise<{ p_up: number; text: string; calendar: boolean; news: boolean } | null>) | null = null;
 
   constructor(private ctx: ServiceContext, private paper: PaperService, private forward: ForwardTester) {}
 
@@ -219,9 +223,10 @@ export class PilotService {
   /** Próxima decisión pendiente con la configuración actual. */
   nextDecision(cfg = this.config(), now = this.ctx.provider.nowSec()) {
     let start = Math.max(windowStartFor(now, PILOT_INTERVAL), Date.parse(cfg.effective_from_utc) / 1000);
+    const early = cfg.strategy === 'pronostico';
     for (let i = 0; i < 3; i++) {
-      const at = start + PILOT_WINDOW - cfg.decision_seconds;
-      const deadline = Math.min(at + PILOT_GRACE_SECONDS, start + PILOT_WINDOW - PILOT_CLOSE_MARGIN);
+      const at = early ? start + PILOT_FORECAST_FROM : start + PILOT_WINDOW - cfg.decision_seconds;
+      const deadline = early ? start + PILOT_WINDOW - PILOT_CLOSE_MARGIN : Math.min(at + PILOT_GRACE_SECONDS, start + PILOT_WINDOW - PILOT_CLOSE_MARGIN);
       const done = this.ctx.db.get('SELECT 1 FROM pilot_decisions WHERE source = ? AND slug = ?', [this.source, updownSlug(cfg.asset, PILOT_INTERVAL, start)]);
       if (!done && now <= deadline) return { window_start_sec: start, window_end_sec: start + PILOT_WINDOW, decision_sec: at, deadline_sec: deadline, slug: updownSlug(cfg.asset, PILOT_INTERVAL, start) };
       start += PILOT_WINDOW;
@@ -260,13 +265,15 @@ export class PilotService {
     const start = windowStartFor(now, PILOT_INTERVAL);
     if (start < Date.parse(cfg.effective_from_utc) / 1000) return null;
     const end = start + PILOT_WINDOW;
-    const scheduled = end - cfg.decision_seconds;
+    const early = cfg.strategy === 'pronostico';
+    const scheduled = early ? start + PILOT_FORECAST_FROM : end - cfg.decision_seconds;
     const slug = updownSlug(cfg.asset, PILOT_INTERVAL, start);
     const waiting = this.waiting.get(slug);
     // Empieza a la hora programada (con tolerancia si POLY estaba ocupado); una vez empezado, sigue
-    // intentando cada paso hasta PILOT_CLOSE_MARGIN s antes del cierre.
+    // intentando cada paso hasta PILOT_CLOSE_MARGIN s antes del cierre. En modo pronóstico vigila toda la ventana.
     if (now < scheduled) return null;
-    if (!waiting && now > Math.min(scheduled + PILOT_GRACE_SECONDS, end - PILOT_CLOSE_MARGIN)) return null;
+    if (!early && !waiting && now > Math.min(scheduled + PILOT_GRACE_SECONDS, end - PILOT_CLOSE_MARGIN)) return null;
+    if (early && now > end - PILOT_CLOSE_MARGIN) return null;
     if (this.ctx.db.get('SELECT 1 FROM pilot_decisions WHERE source = ? AND slug = ?', [this.source, slug])) {
       this.waiting.delete(slug);
       return null;
@@ -301,7 +308,13 @@ export class PilotService {
       ? 'Empate exacto (50 %): por regla fija elige SUBE (Up).'
       : `POLY estima ${pct(o.p_up)} de que SUBA y ${pct(o.p_down)} de que BAJE: elige ${side === 'Up' ? 'SUBE (Up)' : 'BAJA (Down)'}, el lado más probable.`;
     const rec = e.recommendation;
-    const edgeMode = cfg.strategy === 'ventaja';
+    const edgeMode = cfg.strategy === 'ventaja' || early;
+    // Modo pronóstico: la probabilidad es la del Pronóstico 5 min (POLY mezclado con el mercado), no la del modelo base.
+    let fc: Awaited<ReturnType<NonNullable<PilotService['forecast']>>> = null;
+    if (early && this.forecast) {
+      try { fc = await this.forecast(cfg.asset, start, now); } catch { fc = null; }
+    }
+    const probUp = fc ? fc.p_up : o.p_up;
     let recNote = edgeMode ? '' : rec.action === 'none'
       ? ' El análisis de ventaja decía NO OPERAR; el piloto de prueba compra igualmente el lado más probable.'
       : rec.action === (side === 'Up' ? 'up' : 'down') ? ' El análisis de ventaja también decía OPERAR este lado.' : ' El análisis de ventaja prefería el otro lado; el piloto sigue la dirección más probable.';
@@ -314,11 +327,12 @@ export class PilotService {
     /** Modo «ventaja»: evalúa los dos lados al precio REAL recorriendo el libro con este importe (comisión incluida). */
     let noEdgeWhy: string | null = null;
     if (edgeMode) {
-      const minEdge = new Decimal(cfg.min_edge_pts).div(100);
+      // Con noticias fuertes se pide el doble de ventaja; durante un evento del calendario, no se compra.
+      const minEdge = new Decimal(cfg.min_edge_pts).div(100).mul(fc?.news ? 2 : 1);
       const cap = new Decimal(cfg.max_price);
       const cands = (['Up', 'Down'] as const).map((sd) => {
         const bk = sd === 'Up' ? e.bookUp : e.bookDown;
-        const prob = sd === 'Up' ? o.p_up : o.p_down;
+        const prob = sd === 'Up' ? probUp : 1 - probUp;
         if (!bk?.asks.length) return { sd, prob, ok: false, edge: null as Decimal | null, avg: null as Decimal | null, why: `nadie vendía ${sd}` };
         const { fill, cost } = fitToBudget(bk.asks, budget, rate);
         if (fill.shares.lte(0)) return { sd, prob, ok: false, edge: null, avg: null, why: `las ofertas de ${sd} no alcanzaban` };
@@ -329,16 +343,19 @@ export class PilotService {
       });
       const qual = cands.filter((c) => c.ok).sort((a, b) => b.edge!.cmp(a.edge!));
       const desc = (c: (typeof cands)[number]) => c.edge === null ? c.why : `${c.sd}: POLY ${pct(c.prob)} contra ${es(c.avg!, 3)} de precio medio → ventaja ${es(c.edge.mul(100), 1)} puntos${c.avg!.gt(cap) ? ` (precio sobre el tope ${es(cap, 2)})` : ''}`;
-      if (qual.length) {
+      if (fc?.calendar) {
+        noEdgeWhy = 'evento económico en curso (calendario): el pronóstico no compra en esos minutos';
+        sideReason = `Pronóstico 5 min: ${fc.text}. Evento económico en curso: no compra.`;
+      } else if (qual.length) {
         const c = qual[0]!;
         side = c.sd;
         book = side === 'Up' ? e.bookUp : e.bookDown;
         quote = side === 'Up' ? e.up : e.down;
-        sideReason = `Con ventaja: ${desc(c)} ≥ ${cfg.min_edge_pts} puntos mínimos.`;
-        recNote = ' Estrategia «sólo con ventaja».';
+        sideReason = `${fc ? `Pronóstico 5 min: ${fc.text}. ` : ''}Con ventaja: ${desc(c)} ≥ ${minEdge.mul(100).toFixed(0)} puntos mínimos.`;
+        recNote = early ? ' Estrategia «pronóstico 5 min» (compra temprana).' : ' Estrategia «sólo con ventaja».';
       } else {
-        noEdgeWhy = `sin ventaja suficiente (mínimo ${cfg.min_edge_pts} puntos, tope ${es(cap, 2)}): ${cands.map(desc).join('; ')}`;
-        sideReason = `Sin ventaja: ${cands.map(desc).join('; ')}.`;
+        noEdgeWhy = `sin ventaja suficiente (mínimo ${minEdge.mul(100).toFixed(0)} puntos, tope ${es(cap, 2)}): ${cands.map(desc).join('; ')}`;
+        sideReason = `${fc ? `Pronóstico 5 min: ${fc.text}. ` : ''}Sin ventaja: ${cands.map(desc).join('; ')}.`;
       }
     }
     const decided: PilotDecision = {
@@ -351,8 +368,8 @@ export class PilotService {
       fee_rate: rate.toFixed(),
       best_ask: quote?.ask ?? null,
       book_levels: book ? JSON.stringify(book.asks.slice(0, 10)) : null,
-      p_up: o.p_up,
-      p_down: o.p_down,
+      p_up: probUp,
+      p_down: 1 - probUp,
       side,
       side_reason: sideReason,
       analyzer_action: rec.action,
@@ -407,7 +424,7 @@ export class PilotService {
       const id = this.ctx.newId();
       this.ctx.db.tx(() => {
         const posId = this.paper.openNoTx(e.w, side, e.tokens[side === 'Up' ? 'up' : 'down'], fill.stake_filled, fill, rate.toFixed(),
-          { origin: 'poly-auto', p_up: o.p_up, label: 'Piloto', note: ap ? `Precio supuesto ${ap.toFixed()} (nadie vendía).` : undefined });
+          { origin: 'poly-auto', p_up: probUp, label: 'Piloto', note: ap ? `Precio supuesto ${ap.toFixed()} (nadie vendía).` : undefined });
         this.insertNoTx({
           ...decided, id, status: 'abierta', reason, error: null, position_id: posId, fill_mode: fillMode,
           used_amount: cost.toDecimalPlaces(6).toFixed(), stake_filled: fill.stake_filled.toDecimalPlaces(6).toFixed(), fee: fee.toFixed(),

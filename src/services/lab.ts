@@ -13,9 +13,9 @@
  * Coinciden casi siempre; las ventanas que cierran a menos de 1 pb se cuentan aparte («al filo»).
  */
 import { ALL_FEATURES, CHECKPOINTS, computeFeatures, FEATURE_LABEL, joinSeries, windowOutcome, WINDOW_SECONDS, type FeatureName, type Series } from '../analytics/features';
-import { brierGain, fitLogistic, predictLogistic, score, simulateTrades, type LogisticModel } from '../analytics/lab';
+import { brierGain, fitIsotonic, fitLogistic, predictLogistic, score, simulateTrades, type LogisticModel } from '../analytics/lab';
 import { dayOf, dayStartSec, type HistAsset, type HistorySource, type KlineDay } from '../connectors/binanceHistory';
-import type { LabCheckpointResult, LabConfig, LabJob, LabRunSummary, LabStatus, LabAsset } from '../shared/contracts';
+import type { LabCheckpointResult, LabConfig, LabJob, LabRunSummary, LabStatus, LabAsset, LiveSignalRow } from '../shared/contracts';
 import { ValidationError } from '../analytics/engine';
 import type { LabDayRows, LabStore } from '../storage/labStore';
 import { nowIso, type ServiceContext } from './context';
@@ -40,6 +40,10 @@ export interface StoredLabModel {
   features_all: string[];
   /** Un modelo por momento (segundos antes del cierre). */
   checkpoints: Record<string, LogisticModel>;
+  /** Calibración isotónica por momento, ajustada con las predicciones FUERA de muestra de la prueba hacia delante. */
+  calibration?: Record<string, { x: number[]; y: number[] }>;
+  /** Filas en vivo (resultado oficial) usadas además de la historia. */
+  live_rows?: number;
   trained_from: string;
   trained_to: string;
   assets: LabAsset[];
@@ -59,7 +63,23 @@ export class LabService {
     private store: LabStore,
     private source: () => HistorySource,
     private onProgress: (done: number, total: number) => void = () => {},
+    /** Filas grabadas en vivo con resultado (0.13.0): se aprenden junto con la historia. */
+    private liveRows: () => LiveSignalRow[] = () => [],
   ) {}
+
+  /** Agrupa las filas en vivo (con resultado) como días del Laboratorio. */
+  private liveAsDays(assets: LabAsset[]): LabDayRows[] {
+    const by = new Map<string, LabDayRows>();
+    for (const r of this.liveRows()) {
+      if (r.y === null || !assets.includes(r.asset)) continue;
+      const day = new Date(r.start * 1000).toISOString().slice(0, 10);
+      const k = `${r.asset}|${day}`;
+      let d = by.get(k);
+      if (!d) by.set(k, (d = { v: 1, asset: r.asset, day, simulated: this.simulated, features: [...ALL_FEATURES], has_peers: true, has_futures: true, start: [], left: [], p: [], y: [], move: [], x: [] }));
+      d.start.push(r.start); d.left.push(r.left); d.p.push(r.p_base); d.y.push(r.y); d.move.push(r.move_bps ?? 0); d.x.push(r.x);
+    }
+    return [...by.values()];
+  }
 
   private get simulated() {
     return this.source().simulated;
@@ -223,17 +243,23 @@ export class LabService {
   }
 
   /** Prueba hacia delante con lo guardado y deja activo el modelo entrenado con todo. */
-  async analyze(opts: { assets?: LabAsset[]; min_edge?: number } = {}): Promise<LabRunSummary> {
-    const assets = (opts.assets?.length ? opts.assets : LAB_ASSETS).filter((a) => this.store.days(this.simulated, a).length);
-    if (!assets.length) throw new ValidationError('No hay historia descargada. Pulsa «Descargar y analizar».');
+  async analyze(opts: { assets?: LabAsset[]; min_edge?: number; include_live?: boolean } = {}): Promise<LabRunSummary> {
+    const live = opts.include_live !== false ? this.liveAsDays(opts.assets?.length ? opts.assets : LAB_ASSETS) : [];
+    const assets = (opts.assets?.length ? opts.assets : LAB_ASSETS).filter((a) => this.store.days(this.simulated, a).length || live.some((d) => d.asset === a));
+    if (!assets.length) throw new ValidationError('No hay historia descargada ni filas en vivo. Pulsa «Descargar y analizar».');
     const minEdge = opts.min_edge ?? LAB_MIN_EDGE;
-    const allDays = [...new Set(assets.flatMap((a) => this.store.days(this.simulated, a)))].sort();
-    if (allDays.length < LAB_MIN_DAYS) throw new ValidationError(`Hay ${allDays.length} días procesados; hacen falta al menos ${LAB_MIN_DAYS}.`);
+    const liveKeys = new Set(live.map((d) => `${d.asset}|${d.day}`));
+    const allDays = [...new Set([...assets.flatMap((a) => this.store.days(this.simulated, a)), ...live.map((d) => d.day)])].sort();
+    if (allDays.length < LAB_MIN_DAYS) throw new ValidationError(`Hay ${allDays.length} días con datos; hacen falta al menos ${LAB_MIN_DAYS}.`);
     const foldDays = Math.max(7, Math.ceil(allDays.length / 5));
     const foldOf = (day: string) => Math.floor(allDays.indexOf(day) / foldDays);
     const nFolds = Math.ceil(allDays.length / foldDays);
     const files: LabDayRows[] = [];
-    for (const a of assets) for (const d of this.store.days(this.simulated, a)) { const r = this.store.read(this.simulated, a, d); if (r) files.push(r); }
+    // Donde hay filas en vivo (resultado oficial de Polymarket) se usan en vez de la historia reconstruida.
+    for (const a of assets) for (const d of this.store.days(this.simulated, a)) { if (liveKeys.has(`${a}|${d}`)) continue; const r = this.store.read(this.simulated, a, d); if (r) files.push(r); }
+    files.push(...live);
+    const liveCount = live.reduce((n, d) => n + d.y.length, 0);
+    const calibration: Record<string, { x: number[]; y: number[] }> = {};
     const results: LabCheckpointResult[] = [];
     const finalModels: Record<string, LogisticModel> = {};
     let edgeCases = 0;
@@ -292,6 +318,7 @@ export class LabService {
       for (let k = 0; k < X.length; k++) if (complete[k]) { allX.push(sub(k)); allY.push(Y[k]!); }
       const fm = allX.length >= 200 ? fitLogistic(allX, allY, feats.map((f) => f.name)) : null;
       if (fm) finalModels[String(left)] = fm;
+      if (fm && pm.length >= 500) calibration[String(left)] = fitIsotonic(pm, yy);
       await yieldNow();
       const g = brierGain(pb, pm, yy);
       results.push({
@@ -318,12 +345,13 @@ export class LabService {
       'Ganancias simuladas a precios SUPUESTOS (no hay libro histórico de Polymarket): son aproximadas.',
       `Comisión usada: ${CRYPTO_FEE_RATE_DOCS} × precio × (1 − precio) por participación.`,
     ];
+    if (liveCount) notes.push(`Incluye ${liveCount} filas grabadas en vivo con el resultado oficial de Polymarket (sustituyen a la historia de esos días).`);
     if (this.simulated) notes.unshift('DATOS SIMULADOS (modo demostración): no dicen nada del mercado real.');
     const id = this.ctx.newId();
     let modelId: string | null = null;
     if (Object.keys(finalModels).length) {
       modelId = this.ctx.newId();
-      const params: StoredLabModel = { version: 1, features_all: [...ALL_FEATURES], checkpoints: finalModels, trained_from: allDays[0]!, trained_to: allDays[allDays.length - 1]!, assets };
+      const params: StoredLabModel = { version: 1, features_all: [...ALL_FEATURES], checkpoints: finalModels, calibration, live_rows: liveCount, trained_from: allDays[0]!, trained_to: allDays[allDays.length - 1]!, assets };
       this.ctx.db.tx(() => {
         this.ctx.db.run('UPDATE models SET active = 0 WHERE kind = ? AND data_mode = ?', [LAB_MODEL_KIND, this.dataMode]);
         this.ctx.db.run('INSERT INTO models(id, kind, data_mode, created_at_utc, trained_from, trained_to, rows, params, metrics, active, source) VALUES (?,?,?,?,?,?,?,?,?,1,?)', [

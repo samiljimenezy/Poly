@@ -1,6 +1,16 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.12.0 (esquema SQLite v9, contrato 1.14.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.13.0 (esquema SQLite v9, contrato 1.15.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.13.0 — Fase 3 «Pronóstico 5 min» (D40)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Pronóstico en cualquier segundo: modelo que aprende + calibración + mezcla con Polymarket; razones en puntos; precio esperado al cierre ± margen | ✅ con datos simulados | `tests/forecast.test.ts` |
+| Reentrenamiento diario (historia + filas en vivo, siempre hacia delante); peso de la mezcla ajustado con datos | ✅ | `tests/forecast.test.ts` |
+| Piloto «pronóstico»: vigila desde el segundo 20 y compra en el primer momento con ventaja; doble ventaja con noticias; nada en eventos económicos | ✅ | `tests/pilot.test.ts` |
+| Marcador «POLY contra Polymarket» (mismo segundo, por momento, veredicto con ≥ 1000 casos) | ✅ | `tests/forecast.test.ts`, E2E |
+| Condición de la fase (7 días en vivo, 1000 casos comparados) | ⏳ con POLY abierto en el PC del usuario | barra del marcador |
 
 ## Novedades 0.12.0 — Fase 2 «Recolector de señales» (D39)
 

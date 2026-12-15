@@ -569,3 +569,42 @@ describe('piloto: sólo con ventaja y tope de precio (0.11.0)', () => {
     expect(core.pilot.notice()).toBeNull();
   });
 });
+
+describe('piloto: modo pronóstico 5 min (0.13.0)', () => {
+  it('vigila desde el segundo 20 y compra en el primer momento con ventaja según el pronóstico', async () => {
+    const s = await setup();
+    let p = 0.55;
+    s.core.pilot.forecast = async () => ({ p_up: p, text: 'prueba', calendar: false, news: false });
+    s.core.pilot.setConfig({ enabled: true, strategy: 'pronostico' });
+    expect(s.core.pilot.nextDecision()!.decision_sec).toBe(T0 + 20);
+    s.clk.t = T0 + 10;
+    await s.core.tick();
+    expect(s.core.pilot.status().pending_retry).toBeNull(); // todavía no empieza
+    await s.at(280); // segundo 20: 0,55 contra 0,60 ⇒ sin ventaja, sigue mirando
+    expect(s.rows()).toHaveLength(0);
+    p = 0.8;
+    await s.at(250);
+    const r = s.rows()[0]!;
+    expect(r.status).toBe('abierta');
+    expect(r.side).toBe('Up');
+    expect(r.p_up).toBeCloseTo(0.8, 5);
+    expect(r.side_reason).toMatch(/Pronóstico 5 min: prueba/);
+    expect(r.seconds_before_close).toBe(250);
+  });
+
+  it('durante un evento económico no compra; con modo noticia pide el doble de ventaja', async () => {
+    const s = await setup();
+    s.core.pilot.forecast = async () => ({ p_up: 0.9, text: 'x', calendar: true, news: false });
+    s.core.pilot.setConfig({ enabled: true, strategy: 'pronostico', min_edge_pts: 10 });
+    for (const t of [280, 200, 100, 20, 11]) await s.at(t);
+    expect(s.rows()[0]!.status).toBe('sin_compra');
+    expect(s.rows()[0]!.reason).toMatch(/evento económico/);
+    const s2 = await setup();
+    // 0,75 − (0,60 + comisión 0,0168) ≈ 13 puntos: pasa con 10, no con 20 (noticia).
+    s2.core.pilot.forecast = async () => ({ p_up: 0.75, text: 'x', calendar: false, news: true });
+    s2.core.pilot.setConfig({ enabled: true, strategy: 'pronostico', min_edge_pts: 10 });
+    for (const t of [280, 100, 11]) await s2.at(t);
+    expect(s2.rows()[0]!.status).toBe('sin_compra');
+    expect(s2.rows()[0]!.reason).toMatch(/mínimo 20 puntos/);
+  });
+});

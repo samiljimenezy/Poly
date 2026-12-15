@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.14.0
+# Contratos de datos — versión 1.15.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.14.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.15.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -280,3 +280,8 @@ JSON del historial: `{ format: 'poly-pilot-history', version: 1, app_version, so
 - `LiveSignalExtra { book_imbalance, funding_rate, mark_basis_bps, oi_change_5m_pct, liq_long_5m_usd, liq_short_5m_usd, coinbase_premium_bps, chainlink_basis_bps, news_active, calendar_event }` (null = no disponible).
 - `CollectorStatus { data_mode, config, sources: SourceHealth[], rows_today, rows_total, live_days, pending, last_row_utc, news, calendar, basis }`; `SourceHealth.state ∈ verde|amarillo|rojo|apagado`.
 - Tabla v9 `signal_pending(id, data_mode, asset, slug, window_start, seconds_left, created_at_utc, last_check_utc, row)` UNIQUE(data_mode, asset, window_start, seconds_left).
+
+## Pronóstico 5 min (1.15.0)
+- `Forecast { ok, error?, data_mode, asset, slug, start, t, seconds_left, p_base, p_model, p_poly, p_market, weight_poly, weight_source: datos|por defecto, p_final, side, lead_pts, reasons: {label, pts}[], price, ref_price, expected_price, band, flags: {calendar, news, missing[]}, model }`.
+- `ForecastScore { data_mode, n, needed, poly, market, gain, gain_z, by_checkpoint[], sim: LabTradeSim, verdict, text, blend, last_retrain_utc }`.
+- `PilotConfig.strategy` añade `'pronostico'`. `StoredLabModel` añade `calibration` (isotónica por momento) y `live_rows`.

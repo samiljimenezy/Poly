@@ -11,7 +11,7 @@
  * Las filas pendientes viven en SQLite (`signal_pending`, sobreviven a un reinicio); las completas, en archivos
  * comprimidos por día (fuera de la base). Nada de esto compra ni vende.
  */
-import { CHECKPOINTS, computeFeatures, flow, priceAt, sigmaAt, windowOutcome, WINDOW_SECONDS, type Series } from '../analytics/features';
+import { CHECKPOINTS, computeFeatures, flow, priceAt, sigmaAt, windowOutcome, WINDOW_SECONDS, type FeatureRow, type Series } from '../analytics/features';
 import { normalizeUpDownEvent, updownSlug } from '../connectors/updown';
 import { SIG_ASSETS, type CalendarEvent, type Candle, type Headline, type LiquidationFeed, type SigAsset, type SignalSource } from '../connectors/signals';
 import type { PriceFeed } from '../connectors/rtds';
@@ -100,7 +100,7 @@ export class SignalRecorder {
   private lastRow: number | null = null;
   private cache: Cache;
   /** Pronóstico de POLY para guardarlo junto a la fila (lo pone el servicio de pronóstico en 0.13.0). */
-  forecaster: ((asset: SigAsset, start: number, t: number, row: { x: number[]; p_base: number; extra: LiveSignalExtra; market_p_up: number | null }) => number | null) | null = null;
+  forecaster: ((asset: SigAsset, start: number, t: number, row: { feature: FeatureRow; extra: LiveSignalExtra; market_p_up: number | null }) => number | null) | null = null;
 
   constructor(
     private ctx: ServiceContext,
@@ -286,7 +286,7 @@ export class SignalRecorder {
         const extra = await this.extras(a, t, f.price);
         const market = await this.marketPUp(a, start);
         let pModel: number | null = null;
-        try { pModel = this.forecaster ? this.forecaster(a, start, t, { x: f.x, p_base: f.p_base, extra, market_p_up: market }) : null; } catch { pModel = null; }
+        try { pModel = this.forecaster ? this.forecaster(a, start, t, { feature: f, extra, market_p_up: market }) : null; } catch { pModel = null; }
         const row: LiveSignalRow = {
           asset: a, slug: updownSlug(a, '5m', start), start, left, t, p_base: f.p_base,
           x: f.x.map((v) => (Number.isFinite(v) ? Math.round(v * 1e5) / 1e5 : null)), extra, market_p_up: market, p_model: pModel,

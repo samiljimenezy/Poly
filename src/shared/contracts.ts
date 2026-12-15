@@ -6,7 +6,7 @@
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.14.0';
+export const CONTRACT_VERSION = '1.15.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -311,7 +311,7 @@ export interface PilotConfig {
    * `ventaja` = compra sólo si (probabilidad − precio real recorriendo el libro − comisión) ≥ `min_edge_pts` puntos
    * y el precio medio no supera `max_price`; si no, reintenta hasta el cierre y, si nunca aparece, no compra.
    */
-  strategy: 'siempre' | 'ventaja';
+  strategy: 'siempre' | 'ventaja' | 'pronostico';
   /** Ventaja mínima en puntos porcentuales (0–30). */
   min_edge_pts: number;
   /** Tope de precio medio por participación (0,50–0,99), string decimal. */
@@ -603,4 +603,58 @@ export interface CollectorStatus {
   news: { active: boolean; reason: string | null; until_utc: string | null; headlines: { time_utc: string; title: string; source: string }[] };
   calendar: { active: { time_utc: string; title: string } | null; next: { time_utc: string; title: string } | null };
   basis: { asset: LabAsset; chainlink_basis_bps: number | null }[];
+}
+
+// ─────────────────────────── Pronóstico 5 min (1.15.0) ───────────────────────────
+
+export interface ForecastReason { label: string; /** Aporte aproximado en puntos de probabilidad (+ = SUBE). */ pts: number }
+export interface Forecast {
+  ok: boolean;
+  error?: string;
+  data_mode: 'simulado' | 'real';
+  asset: LabAsset;
+  slug: string;
+  start: number;
+  t: number;
+  seconds_left: number;
+  /** Modelo base (paseo aleatorio): sólo distancia al precio a superar. */
+  p_base: number;
+  /** Modelo que aprende, sin calibrar. null si no hay modelo o faltan señales. */
+  p_model: number | null;
+  /** POLY calibrado (su propia opinión). */
+  p_poly: number;
+  /** Probabilidad de SUBE que da Polymarket (precio medio de Up). */
+  p_market: number | null;
+  /** Peso de POLY en la mezcla (0–1) y de dónde sale. */
+  weight_poly: number;
+  weight_source: 'datos' | 'por defecto';
+  /** Mezcla POLY + mercado: la que usa el piloto. */
+  p_final: number;
+  side: 'Up' | 'Down';
+  /** Puntos que POLY va por delante del mercado en su lado (null sin precio de mercado). */
+  lead_pts: number | null;
+  reasons: ForecastReason[];
+  price: number;
+  ref_price: number;
+  /** Precio esperado al cierre (misma fuente que el precio actual) y ±1 desviación. */
+  expected_price: number;
+  band: number;
+  flags: { calendar: string | null; news: string | null; missing: string[] };
+  model: { id: string; trained_from: string; trained_to: string; created_at_utc: string; live_rows: number } | null;
+}
+export interface ForecastScore {
+  data_mode: 'simulado' | 'real';
+  n: number;
+  needed: number;
+  poly: { accuracy: number; brier: number };
+  market: { accuracy: number; brier: number };
+  /** Mejora de Brier de POLY sobre el mercado (positiva = POLY acierta mejor) y su z. */
+  gain: number;
+  gain_z: number;
+  by_checkpoint: { seconds_left: number; n: number; poly_accuracy: number; market_accuracy: number; gain_z: number }[];
+  sim: LabTradeSim;
+  verdict: 'verde' | 'rojo' | 'gris';
+  text: string;
+  blend: { weight_poly: number; source: 'datos' | 'por defecto'; rows: number };
+  last_retrain_utc: string | null;
 }

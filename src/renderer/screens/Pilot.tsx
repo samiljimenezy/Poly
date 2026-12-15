@@ -7,6 +7,7 @@ import { Fragment } from 'preact';
 import Decimal from 'decimal.js';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { call } from '../api';
+import { ForecastPanel, ScoreCard } from './Forecast';
 import type { Nav } from '../main';
 import type { AccountView, LiveBookSide, LiveSnapshot, LiveTrade, PilotAsset } from '../../shared/contracts';
 import type { PilotRow, PilotService } from '../../services/pilot';
@@ -88,7 +89,9 @@ export function UpDown({ nav }: { nav: Nav }) {
       {!st ? <Loading rows={6} /> : (
         <div class="stack">
           <PilotPanel st={st} nowSec={nowSec} onChange={load} />
+          <ForecastPanel asset={st.config.asset} />
           <LiveMarket asset={st.config.asset} />
+          <ScoreCard />
           <div class="grid" style={{ gridTemplateColumns: 'minmax(0, 1.25fr) minmax(320px, 1fr)', alignItems: 'start' }}>
             <CurrentOp st={st} nowSec={nowSec} />
             <AccountCard />
@@ -225,13 +228,15 @@ function PilotPanel({ st, nowSec, onChange }: { st: Status; nowSec: number; onCh
       <div class="mt" data-testid="pilot-strategy">
         <Field label="Cómo decide">
           <div class="stack" style={{ gap: 6 }}>
-            <Seg value={c.strategy ?? 'ventaja'} options={[['ventaja', 'Sólo con ventaja'], ['siempre', 'Comprar siempre (pruebas)']]} onChange={(v) => save({ strategy: v })} />
-            <div class="tiny dim">{(c.strategy ?? 'ventaja') === 'ventaja'
+            <Seg value={c.strategy ?? 'ventaja'} options={[['pronostico', 'Pronóstico 5 min'], ['ventaja', 'Sólo con ventaja'], ['siempre', 'Comprar siempre (pruebas)']]} onChange={(v) => save({ strategy: v })} />
+            <div class="tiny dim">{c.strategy === 'pronostico'
+              ? <>Vigila la ventana desde que abre (20 s) y compra en el <b>primer momento</b> en que el Pronóstico 5 min (POLY combinado con el mercado) supera el precio real del libro, con comisión, por al menos <b>{c.min_edge_pts} puntos</b> y sin pasar de <b>{String(c.max_price).replace('.', ',')}</b>. Con «modo noticia» pide el doble; durante un evento económico no compra. El momento de decisión de abajo no se usa en este modo.</>
+              : (c.strategy ?? 'ventaja') === 'ventaja'
               ? <>Compra sólo si la probabilidad de POLY supera el precio real del libro (con comisión) por al menos <b>{c.min_edge_pts} puntos</b> y el precio medio no pasa de <b>{String(c.max_price).replace('.', ',')}</b>. Desde el momento de decisión sigue mirando cada 5 s y compra en el primer momento en que aparece la ventaja; si no aparece, no compra.</>
               : 'Para probar que el piloto opera: compra en cada ventana el lado más probable aunque no haya ventaja (incluso caro). Así se pierde dinero a la larga por la comisión.'}</div>
           </div>
         </Field>
-        {(c.strategy ?? 'ventaja') === 'ventaja' ? (
+        {(c.strategy ?? 'ventaja') !== 'siempre' ? (
           <div class="grid g2 mt" style={{ gap: 16 }}>
             <Field label="Ventaja mínima (puntos)">
               <div class="row wrap" style={{ gap: 6 }}>
@@ -309,7 +314,7 @@ function stateOf(st: Status, nowSec: number): { title: string; detail: string; t
   if (st.next && st.next.decision_sec <= nowSec) return { title: 'Decidiendo', tone: 'acc', detail: 'Consultando la ventana, los precios y el libro de órdenes…', extra: lastTxt };
   const open = st.open.find((r) => r.display_state !== 'esperando_cierre');
   if (open) return { title: STATE_LABEL[open.display_state][0], tone: 'acc', detail: `Operación de la ventana ${winLabel(open)} UTC: ${open.display_state === 'sin_resolucion' ? 'Polymarket aún no publicó el resultado oficial; se sigue verificando.' : 'esperando la resolución oficial.'}`, extra: lastTxt };
-  return { title: 'Esperando la próxima decisión', tone: 'acc', detail: `Decidirá a ${c.decision_seconds} s del cierre usando el ${c.percent} % del saldo disponible en ese momento.`, extra: lastTxt };
+  return { title: 'Esperando la próxima decisión', tone: 'acc', detail: c.strategy === 'pronostico' ? `Vigila cada ventana desde el segundo 20 y compra en el primer momento en que el pronóstico va adelantado, con el ${c.percent} % del saldo.` : `Decidirá a ${c.decision_seconds} s del cierre usando el ${c.percent} % del saldo disponible en ese momento.`, extra: lastTxt };
 }
 
 // ─── Operación actual ─────────────────────────────────────────────────────────

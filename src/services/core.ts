@@ -22,6 +22,7 @@ import { PilotService } from './pilot';
 import { LiveService } from './live';
 import type { PriceFeed } from '../connectors/rtds';
 import type { MarketFeed } from '../connectors/clobws';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BinanceHistorySource, SimulatedHistorySource, type BinaryFetch } from '../connectors/binanceHistory';
@@ -29,6 +30,7 @@ import { LabStore } from '../storage/labStore';
 import { LabService } from './lab';
 import { SimulatedSignalSource, type LiquidationFeed, type SignalSource } from '../connectors/signals';
 import { SignalRecorder } from './recorder';
+import { ForecastService } from './forecast';
 
 export interface CoreOptions {
   db: Db;
@@ -71,10 +73,17 @@ export function createCore(o: CoreOptions) {
   const live = new LiveService(ctx, o.feed, o.marketFeed);
   const simHistory = new SimulatedHistorySource();
   const realHistory = new BinanceHistorySource(o.historyFetch ?? (async () => { throw new Error('descarga de historia no disponible en este entorno'); }));
-  const labStore = new LabStore(o.labDir ?? path.join(os.tmpdir(), `poly-lab-${process.pid}`));
+  const labStore = new LabStore(o.labDir ?? fs.mkdtempSync(path.join(os.tmpdir(), 'poly-lab-')));
   const simSignals = new SimulatedSignalSource(() => ctx.provider.nowSec());
   const recorder = new SignalRecorder(ctx, labStore, () => (ctx.provider.source === 'fixture-simulado' ? simSignals : o.signals ?? simSignals), o.feed, o.liquidations);
-  const lab = new LabService(ctx, labStore, () => (ctx.provider.source === 'fixture-simulado' ? simHistory : realHistory), (d, t) => o.onProgress?.('lab', d, t));
+  const lab = new LabService(ctx, labStore, () => (ctx.provider.source === 'fixture-simulado' ? simHistory : realHistory), (d, t) => o.onProgress?.('lab', d, t), () => recorder.liveRows());
+  const forecast = new ForecastService(ctx, lab, recorder, live);
+  pilot.forecast = async (asset) => {
+    const f = await forecast.now(asset);
+    if (!f.ok) return null;
+    const pc = (v: number) => `${(v * 100).toFixed(1).replace('.', ',')} %`;
+    return { p_up: f.p_final, text: `POLY ${pc(f.p_poly)} de SUBE, Polymarket ${f.p_market === null ? 'sin precio' : pc(f.p_market)}, combinado ${pc(f.p_final)}${f.model ? '' : ' (sin modelo entrenado: usa el modelo base)'}`, calendar: !!f.flags.calendar, news: !!f.flags.news };
+  };
   pilot.init();
   pilot.init082();
   pilot.init0110();
@@ -171,6 +180,9 @@ export function createCore(o: CoreOptions) {
     'lab.runs': (a) => lab.runs(a?.limit ?? 20),
     'lab.getRun': (a) => lab.getRun(a.id),
     'lab.clear': () => lab.clearData(),
+    'forecast.now': (a) => forecast.now(a.asset),
+    'forecast.score': () => forecast.score(),
+    'forecast.retrain': async () => { await forecast.retrain(new Date(ctx.provider.nowSec() * 1000).toISOString().slice(0, 10)); return forecast.score(); },
     'collector.status': () => recorder.status(),
     'collector.setConfig': (a) => { recorder.setConfig(a); return recorder.status(); },
     'paper.summary': () => paper.summary(),
@@ -222,9 +234,10 @@ export function createCore(o: CoreOptions) {
   };
 
   return {
-    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, recorder, paper, data, updates, status, handlers,
+    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, recorder, forecast, paper, data, updates, status, handlers,
     /** Un paso del programador: marcador/medición y piloto de prueba en paralelo (cada uno con su propio cerrojo). */
     async tick() {
+      forecast.tick();
       const [fw, pl, rc] = await Promise.all([forward.tick(), pilot.tick(), recorder.tick().catch((e) => { ctx.log('warn', `recolector: ${(e as Error).message}`); return { recorded: 0, resolved: 0 }; })]);
       // La liquidación ocurre en forward.tick (en paralelo): se copia al registro del piloto al terminar ambos.
       return { ...fw, pilot: { ...pl, synced: pl.synced + pilot.sync() }, recorder: rc };

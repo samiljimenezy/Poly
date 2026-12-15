@@ -229,3 +229,12 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - Calendario: JSON semanal público de Forex Factory (fuente no oficial), sólo EE. UU. impacto alto; ventana de −5 a +30 min. Titulares: RSS públicos (sólo título y hora). «Modo noticia»: ≥ 3 titulares de cripto en 15 min o un movimiento de ≥ 4 desviaciones en 1 min; dura 10 min.
 - Modo recolector: bandeja junto al reloj (cerrar la ventana la oculta), `powerSaveBlocker('prevent-app-suspension')`, inicio con Windows (`--recolector`, oculto). Todo configurable; sin servidor 24/7 (D2): sólo mientras el equipo y POLY estén encendidos.
 - «Borrar historia» del Laboratorio no borra las filas en vivo (no se pueden volver a descargar).
+
+## D40 · Pronóstico 5 min (2026-12-15, 0.13.0, contrato 1.15.0, sin cambio de esquema)
+- Fase 3. P(SUBE) en cualquier segundo: señales de la fábrica común con los datos del recolector → regresión logística del Laboratorio (la del momento medido más cercano) → calibración isotónica ajustada con sus predicciones FUERA de muestra → en eventos del calendario, logit ÷ 1,5 → mezcla con Polymarket en logit con peso w de POLY.
+- w se ajusta (rejilla 0–1, pérdida logarítmica) con las filas en vivo que tienen pronóstico, precio de mercado y resultado oficial (mín. 200); hasta entonces 0,5. El piloto usa la mezcla (conservadora); la pantalla muestra también la opinión propia de POLY y la diferencia con el mercado en puntos.
+- Reentrenamiento diario en segundo plano: el Laboratorio aprende de la historia + filas en vivo (éstas sustituyen a la historia reconstruida en sus días, porque traen el resultado oficial). Siempre probado hacia delante.
+- Precio esperado al cierre: K·exp(Φ⁻¹(p)·σ·√τ_ef) y ±1 desviación; es la lectura en precio de la misma probabilidad, no un segundo modelo.
+- Piloto «pronóstico»: vigila desde el segundo 20 de la ventana hasta 10 s antes del cierre y compra en el primer momento con ventaja ≥ mínimo (doble con «modo noticia»); nunca durante un evento del calendario. Mismo precio real recorriendo el libro y mismo tope que «ventaja».
+- Marcador «POLY contra Polymarket»: aciertos y Brier de la opinión calibrada de POLY frente al precio medio de Up EN EL MISMO SEGUNDO, por momento; veredicto sólo con ≥ 1000 casos oficiales (verde: z ≥ 2 y compras simuladas que ganan con margen).
+- No hace falta migración: el modelo, su calibración y el peso viven en `models.params` y `settings`; los pronósticos por momento, en las filas en vivo (`p_model`).
