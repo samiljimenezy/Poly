@@ -1,6 +1,17 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.10.0 (esquema SQLite v7, contrato 1.12.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.11.0 (esquema SQLite v8, contrato 1.13.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.11.0 — Fase 1 «Laboratorio» (D37, D38)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Descarga de historia pública de Binance (1 s contado, 1 min futuros), verificada con sha256, µs/ms, reanudable | ✅ código y pruebas con servidor falso · ⏳ sin probar contra data.binance.vision (este entorno no llega) | `tests/lab.test.ts` |
+| Fábrica de señales única (impulso, flujo comprador, volatilidad, hora, otras monedas, futuros) sin mirar el futuro | ✅ | `tests/lab.test.ts` («cambiar datos posteriores no cambia ninguna señal») |
+| Prueba hacia delante por tramos: modelo base vs modelo que aprende (regresión logística) vs azar vs impulso; calibración, compras simuladas a precios supuestos, veredicto | ✅ | `tests/lab.test.ts` (Laboratorio completo con historia simulada) |
+| Pantalla «Laboratorio» | ✅ | E2E |
+| Piloto «sólo con ventaja» (3 puntos, tope 0,90) por defecto; «comprar siempre» como opción; aviso al actualizar | ✅ | `tests/pilot.test.ts` |
+| Migración v8 (`lab_runs`, `models`) | ✅ | `tests/storage.test.ts` |
 
 ## Novedades 0.10.0 — conexiones públicas de Polymarket completas (D36)
 

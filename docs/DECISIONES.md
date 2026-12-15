@@ -207,3 +207,17 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - No se usan, a propósito: canal de usuario, órdenes, RFQ, relayer y PolyBolt (cuenta o billetera, D2); deportes, perps y bridge (no aplican a Up/Down).
 - Todo en memoria (D34): nada de esto escribe en la base. Las operaciones imposibles (tamaño ≤ 0 o precio fuera de (0,1)) se descartan.
 
+
+## D37 · Laboratorio con historia pública de Binance (2026-12-15, 0.11.0, contrato 1.13.0, esquema v8)
+- Fase 1 de la guía hasta la 1.0.0. Pregunta: ¿algún modelo predice las ventanas de 5 min mejor que el modelo base (paseo aleatorio, μ = 0)?
+- Historia: archivos diarios públicos de `data.binance.vision` (velas de 1 s del contado; 1 min de futuros USD-M), verificados con su `.CHECKSUM` (sha256). Horas en µs (contado desde 2025) o ms, detectadas por magnitud. Lector zip propio (sin dependencias nuevas).
+- Las velas crudas NO se guardan. Sólo filas de aprendizaje (señales en 6 momentos de cada ventana + resultado), comprimidas por moneda y día en `<datos>/lab/<real|simulado>/`, FUERA de la base SQLite (que se reescribe entera al guardar; ver D32). La base guarda sólo análisis (`lab_runs`) y modelos (`models`).
+- La fábrica de señales (`src/analytics/features.ts`) es la misma para historia y vivo. Prueba automática: cambiar cualquier dato posterior al instante no cambia ninguna señal.
+- Evaluación «hacia delante»: tramos consecutivos de ≥ 7 días; se entrena con los anteriores y se prueba con el siguiente. Modelo: regresión logística L2 por momento (300, 240, 180, 120, 60, 30 s), con la probabilidad del modelo base como una señal más.
+- Sin libro histórico de Polymarket, las compras simuladas usan precios SUPUESTOS (50 ¢ al abrir; después, el precio justo del modelo base) y se marcan aproximadas. Resultado reconstruido con Binance (Polymarket usa Chainlink): se informa cuántas ventanas cerraron «al filo» (< 1 pb).
+- Veredicto: verde sólo si mejora con z ≥ 2 en ≥ 3 momentos sin empeorar en ninguno y alguna compra simulada gana con margen; rojo si empeora o pierde; gris en otro caso.
+- El modelo final (entrenado con todo) queda activo en `models` para el pronóstico en vivo (Fase 3).
+
+## D38 · El piloto pasa a «sólo con ventaja» por defecto (2026-12-15, 0.11.0, contrato 1.13.0)
+- Estrategia `ventaja`: evalúa los DOS lados al precio real recorriendo el libro con el importe decidido (comisión incluida) y compra el de mayor ventaja si ≥ `min_edge_pts` (3 por defecto) y el precio medio ≤ `max_price` (0,90). Desde el momento de decisión sigue mirando cada paso y compra en el primer momento con ventaja; si no aparece, «intento sin compra» con el motivo.
+- «Comprar siempre» (comportamiento 0.9.1) queda como opción para pruebas. Quien actualiza desde ≤ 0.10.0 pasa a `ventaja` con un aviso que puede cerrar (D33 usa el mismo mecanismo).

@@ -63,7 +63,7 @@ async function setup(opts: { file?: string; clk?: { t: number }; provider?: Scri
   const db = await Db.open({ filePath: opts.file ?? null });
   const core = createCore({ db, provider, appVersion: 'test', now: () => new Date(clk.t * 1000) });
   core.forward.setConfig({ ...core.forward.config(), enabled: false, pairs: [] }); // aislar: sólo el piloto
-  if (!opts.file) core.pilot.setConfig({ decision_seconds: 60 }); // las pruebas usan 60 s salvo que digan otra cosa
+  if (!opts.file) core.pilot.setConfig({ decision_seconds: 60, strategy: 'siempre' }); // las pruebas usan 60 s y «comprar siempre» salvo que digan otra cosa
   /** Lleva el reloj a `s` segundos antes del cierre de la ventana `w` (0 = la que empieza en T0) y ejecuta un paso. */
   const at = async (s: number, w = 0) => { clk.t = T0 + 300 * (w + 1) - s; return core.tick(); };
   const rows = () => core.pilot.history({ limit: 500 });
@@ -498,3 +498,73 @@ describe('piloto de prueba: ajuste 0.8.2', () => {
   });
 });
 
+
+describe('piloto: sólo con ventaja y tope de precio (0.11.0)', () => {
+  it('por defecto en una instalación nueva: ventaja de 3 puntos y tope 0,90', async () => {
+    const db = await Db.open({ filePath: null });
+    const core = createCore({ db, provider: new Scripted({ t: T0 }), appVersion: 'test' });
+    const c = core.pilot.config();
+    expect(c.strategy).toBe('ventaja');
+    expect(c.min_edge_pts).toBe(3);
+    expect(c.max_price).toBe('0.90');
+    expect(core.pilot.notice()).toBeNull();
+    expect(schemas['pilot.setConfig'].safeParse({ max_price: '0.995' }).success).toBe(false);
+    expect(schemas['pilot.setConfig'].safeParse({ max_price: '0.4' }).success).toBe(false);
+    expect(schemas['pilot.setConfig'].safeParse({ max_price: '0.85', min_edge_pts: 5, strategy: 'ventaja' }).success).toBe(true);
+    expect(() => core.pilot.setConfig({ min_edge_pts: 31 })).toThrow(/entre 0 y 30/);
+  });
+
+  it('compra el lado con ventaja al precio real del libro y lo explica', async () => {
+    const s = await setup();
+    s.core.pilot.setConfig({ enabled: true, strategy: 'ventaja' });
+    await s.at(60);
+    const r = s.rows()[0]!;
+    expect(r.status).toBe('abierta');
+    expect(r.side).toBe('Up');
+    expect(r.side_reason).toMatch(/Con ventaja: Up: POLY/);
+    expect(r.reason).toMatch(/sólo con ventaja/);
+  });
+
+  it('sin ventaja (precio sobre el tope) sigue mirando y compra en el primer momento en que aparece', async () => {
+    const s = await setup();
+    s.provider.upAsks = [{ price: '0.97', size: '1000' }];
+    s.provider.downAsks = [{ price: '0.20', size: '1000' }]; // Down es improbable: ventaja negativa
+    s.core.pilot.setConfig({ enabled: true, strategy: 'ventaja', decision_seconds: 120 });
+    await s.at(120);
+    expect(s.rows()).toHaveLength(0); // espera
+    expect(s.core.pilot.status().pending_retry?.reason).toMatch(/sin ventaja suficiente/);
+    s.provider.upAsks = [{ price: '0.80', size: '1000' }];
+    await s.at(90);
+    const r = s.rows()[0]!;
+    expect(r.status).toBe('abierta');
+    expect(Number(r.avg_price)).toBeCloseTo(0.8, 5);
+  });
+
+  it('si la ventaja nunca aparece, no compra y deja el motivo al final', async () => {
+    const s = await setup();
+    s.provider.upAsks = [{ price: '0.98', size: '1000' }];
+    s.provider.downAsks = [{ price: '0.20', size: '1000' }];
+    s.core.pilot.setConfig({ enabled: true, strategy: 'ventaja', decision_seconds: 60 });
+    for (const t of [60, 45, 30, 15, 11]) await s.at(t);
+    const r = s.rows()[0]!;
+    expect(r.status).toBe('sin_compra');
+    expect(r.reason).toMatch(/sin ventaja suficiente.*tope 0,90.*no compra/);
+    expect(r.position_id).toBeNull();
+  });
+
+  it('al actualizar desde 0.10.0 pasa a «sólo con ventaja» con un aviso que se puede cerrar', async () => {
+    const db = await Db.open({ filePath: null });
+    db.run("INSERT INTO settings(key, value) VALUES ('pilot', ?)", [JSON.stringify({ enabled: true, asset: 'eth', percent: 11, decision_seconds: 180, no_seller: 'assume' })]);
+    db.run("INSERT INTO settings(key, value) VALUES ('pilot_v082_init', '2026-12-01T00:00:00.000Z')");
+    const core = createCore({ db, provider: new Scripted({ t: T0 }), appVersion: 'test' });
+    const c = core.pilot.config();
+    expect(c.strategy).toBe('ventaja');
+    expect(c.asset).toBe('eth');
+    expect(c.percent).toBe(11);
+    expect(core.pilot.notice()).toMatch(/0\.11\.0.*sólo compra cuando ve ventaja/);
+    core.pilot.dismissNotice();
+    expect(core.pilot.notice()).toBeNull();
+    core.pilot.init0110(); // idempotente
+    expect(core.pilot.notice()).toBeNull();
+  });
+});

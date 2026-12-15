@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.12.0
+# Contratos de datos — versión 1.13.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.12.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.13.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -264,3 +264,12 @@ JSON del historial: `{ format: 'poly-pilot-history', version: 1, app_version, so
 | 1.6.0 | 2026-12-14 | Promedios de la referencia (`opening_average`, `final_seconds`), `expected_final`, `basis_bps`, `reference_to_beat`; series de tokens Up/Down sin liquidación ni atraso. |
 | 1.2.0 | 2026-12-13 | Predicción POLY (modelo, recomendación), forward test (`updown_predictions`), señal `model` y `model_eval`; motor `poly-backtest-1.2.0`. |
 | 1.1.0 | 2026-12-13 | Up/Down: `UpDownWindow`, referencias de dataset, reglas de decisión en segundos, señal `underlying_move`, motor `poly-backtest-1.1.0`. Compatible hacia atrás: datasets/estrategias 1.0.0 siguen siendo válidos. |
+
+## Laboratorio y piloto con ventaja (1.13.0, esquema v8)
+- `LabConfig { assets: ('btc'|'eth'|'sol')[], days: 14–365, futures: boolean }`.
+- `LabStatus { data_mode, job: LabJob, stored: LabStoredAsset[], store_bytes, estimate_mb_per_day, last_run }`; `LabJob.state ∈ inactivo|descargando|analizando|listo|cancelado|error`.
+- `LabRunSummary { id, data_mode, assets, first_day, last_day, days, folds, min_edge, fee_rate, verdict: verde|rojo|gris, verdict_text, checkpoints: LabCheckpointResult[], model_id, notes }`.
+- `LabCheckpointResult`: por momento (s antes del cierre): filas de prueba, puntuación del base y del modelo (`accuracy`, `accuracy_ci`, `brier`, `logloss`, `buckets`), aciertos de «impulso», mejora de Brier y su z, compras simuladas (`LabTradeSim`, precios SUPUESTOS), señales usadas y las 5 que más pesan.
+- Archivos `<datos>/lab/<modo>/<moneda>/<día>.json.gz` (`LabDayRows` v1, en `src/storage/labStore.ts`): columnas `start, left, p, y, move, x[]` con `features` = `ALL_FEATURES` (null = no disponible).
+- Tablas v8: `lab_runs(id, created_at_utc, data_mode, config, verdict, summary, app_version)`, `models(id, kind, data_mode, created_at_utc, trained_from, trained_to, rows, params, metrics, active, source)`.
+- `PilotConfig` añade `strategy: 'siempre'|'ventaja'`, `min_edge_pts` (0–30), `max_price` (string 0,50–0,99).

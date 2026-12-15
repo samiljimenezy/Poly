@@ -395,3 +395,4 @@ html, body, .shell { overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
   .fx *, .fx *::before, .fx *::after { animation: none !important; transition: none !important; }
 }
+.tbl tr.sel td { background: color-mix(in srgb, var(--accent) 10%, transparent); }

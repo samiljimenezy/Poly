@@ -222,15 +222,40 @@ function PilotPanel({ st, nowSec, onChange }: { st: Status; nowSec: number; onCh
           </div>
         </Field>
       </div>
-      <div class="mt">
-        <Field label="Si nadie vende el lado elegido">
+      <div class="mt" data-testid="pilot-strategy">
+        <Field label="Cómo decide">
           <div class="stack" style={{ gap: 6 }}>
-            <Seg value={c.no_seller} options={[['assume', 'Comprar igual (precio supuesto)'], ['wait', 'Esperar a un vendedor real']]} onChange={(v) => save({ no_seller: v })} />
-            <div class="tiny dim">{c.no_seller === 'assume'
-              ? 'Para pruebas: el piloto ejecuta SIEMPRE su decisión. Si nadie vende, simula la compra al peor precio razonable (0,99 o más) y la marca «precio supuesto»: en Polymarket real esa compra no habría sido posible.'
-              : 'Más realista: si nadie vende, lo reintenta cada 5 s hasta 10 s antes del cierre; si no aparece vendedor, no compra.'}</div>
+            <Seg value={c.strategy ?? 'ventaja'} options={[['ventaja', 'Sólo con ventaja'], ['siempre', 'Comprar siempre (pruebas)']]} onChange={(v) => save({ strategy: v })} />
+            <div class="tiny dim">{(c.strategy ?? 'ventaja') === 'ventaja'
+              ? <>Compra sólo si la probabilidad de POLY supera el precio real del libro (con comisión) por al menos <b>{c.min_edge_pts} puntos</b> y el precio medio no pasa de <b>{String(c.max_price).replace('.', ',')}</b>. Desde el momento de decisión sigue mirando cada 5 s y compra en el primer momento en que aparece la ventaja; si no aparece, no compra.</>
+              : 'Para probar que el piloto opera: compra en cada ventana el lado más probable aunque no haya ventaja (incluso caro). Así se pierde dinero a la larga por la comisión.'}</div>
           </div>
         </Field>
+        {(c.strategy ?? 'ventaja') === 'ventaja' ? (
+          <div class="grid g2 mt" style={{ gap: 16 }}>
+            <Field label="Ventaja mínima (puntos)">
+              <div class="row wrap" style={{ gap: 6 }}>
+                {[0, 2, 3, 5, 8].map((v) => <button key={v} class={`btn sm ${c.min_edge_pts === v ? 'primary' : ''}`} disabled={busy} onClick={() => save({ min_edge_pts: v })}>{v}</button>)}
+              </div>
+            </Field>
+            <Field label="Tope de precio por participación">
+              <div class="row wrap" style={{ gap: 6 }}>
+                {['0.70', '0.80', '0.90', '0.95'].map((v) => <button key={v} class={`btn sm ${c.max_price === v ? 'primary' : ''}`} disabled={busy} onClick={() => save({ max_price: v })}>{v.replace('.', ',')}</button>)}
+              </div>
+            </Field>
+          </div>
+        ) : (
+          <div class="mt">
+            <Field label="Si nadie vende el lado elegido">
+              <div class="stack" style={{ gap: 6 }}>
+                <Seg value={c.no_seller} options={[['assume', 'Comprar igual (precio supuesto)'], ['wait', 'Esperar a un vendedor real']]} onChange={(v) => save({ no_seller: v })} />
+                <div class="tiny dim">{c.no_seller === 'assume'
+                  ? 'El piloto ejecuta SIEMPRE su decisión. Si nadie vende, simula la compra al peor precio razonable (0,99 o más) y la marca «precio supuesto»: en Polymarket real esa compra no habría sido posible.'
+                  : 'Más realista: si nadie vende, lo reintenta cada 5 s hasta 10 s antes del cierre; si no aparece vendedor, no compra.'}</div>
+              </div>
+            </Field>
+          </div>
+        )}
       </div>
       <div class="tiny dim mt">
         Configuración vigente desde la ventana <b>{st.applies_from.label}</b>{applied && applied !== st.applies_from.label ? ` (último cambio: desde ${applied})` : ''}.

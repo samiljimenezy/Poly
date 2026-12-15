@@ -369,6 +369,36 @@ ALTER TABLE pilot_decisions ADD COLUMN fill_mode TEXT CHECK (fill_mode IS NULL O
 UPDATE pilot_decisions SET fill_mode = CASE WHEN reason LIKE '%Compra parcial%' THEN 'parcial' ELSE 'libro' END WHERE position_id IS NOT NULL;
 `,
   },
+  {
+    version: 8,
+    name: 'laboratorio_y_modelos',
+    sql: `
+CREATE TABLE lab_runs (
+  id TEXT PRIMARY KEY,
+  created_at_utc TEXT NOT NULL,
+  data_mode TEXT NOT NULL CHECK (data_mode IN ('simulado','real')),
+  config TEXT NOT NULL,
+  verdict TEXT NOT NULL CHECK (verdict IN ('verde','rojo','gris')),
+  summary TEXT NOT NULL,
+  app_version TEXT
+);
+CREATE INDEX idx_lab_runs_time ON lab_runs(data_mode, created_at_utc);
+CREATE TABLE models (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  data_mode TEXT NOT NULL CHECK (data_mode IN ('simulado','real')),
+  created_at_utc TEXT NOT NULL,
+  trained_from TEXT,
+  trained_to TEXT,
+  rows INTEGER NOT NULL DEFAULT 0,
+  params TEXT NOT NULL,
+  metrics TEXT,
+  active INTEGER NOT NULL DEFAULT 0,
+  source TEXT
+);
+CREATE INDEX idx_models_active ON models(kind, data_mode, active);
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

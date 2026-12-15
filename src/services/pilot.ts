@@ -38,6 +38,11 @@ const ASSET_NAME: Record<PilotAsset, string> = { btc: 'Bitcoin (BTC)', eth: 'Eth
 const SETTINGS_KEY = 'pilot';
 const INIT_KEY = 'pilot_v080_init';
 const INIT_082_KEY = 'pilot_v082_init';
+const INIT_0110_KEY = 'pilot_v0110_init';
+const NOTICE_KEY = 'pilot_notice';
+/** 1.13.0: por defecto el piloto sólo compra con ventaja (3 puntos) y nunca por encima de 0,90. */
+export const PILOT_DEFAULT_EDGE_PTS = 3;
+export const PILOT_DEFAULT_MAX_PRICE = '0.90';
 
 /** Precio supuesto cuando nadie vende: el peor razonable (0,99, o un poco por encima de la mejor compra si ya está en 0,99). */
 export function assumedPrice(bestBid: string | null | undefined): Decimal {
@@ -59,7 +64,13 @@ const hms = (sec: number) => iso(sec).slice(11, 19);
 export type PilotDisplayState = 'sin_compra' | 'esperando_cierre' | 'esperando_resultado' | 'sin_resolucion' | 'ganada' | 'perdida' | 'vendida';
 export interface PilotRow extends PilotDecision { display_state: PilotDisplayState }
 
-export function validatePilotConfig(c: Pick<PilotConfig, 'asset' | 'percent' | 'decision_seconds'>) {
+export function validatePilotConfig(c: Pick<PilotConfig, 'asset' | 'percent' | 'decision_seconds'> & Partial<Pick<PilotConfig, 'strategy' | 'min_edge_pts' | 'max_price'>>) {
+  if (c.strategy !== undefined && c.strategy !== 'siempre' && c.strategy !== 'ventaja') throw new ValidationError('Estrategia no válida: «siempre» o «ventaja».');
+  if (c.min_edge_pts !== undefined && (!Number.isInteger(c.min_edge_pts) || c.min_edge_pts < 0 || c.min_edge_pts > 30)) throw new ValidationError('La ventaja mínima debe ser un número entero de puntos entre 0 y 30.');
+  if (c.max_price !== undefined) {
+    const m = Number(c.max_price);
+    if (!/^0\.\d{1,2}$/.test(c.max_price) || m < 0.5 || m > 0.99) throw new ValidationError('El tope de precio debe estar entre 0,50 y 0,99.');
+  }
   if (!PILOT_ASSETS.includes(c.asset)) throw new ValidationError('Moneda no válida: elige BTC, ETH o SOL.');
   if (!Number.isInteger(c.percent) || c.percent < 1 || c.percent > 100) throw new ValidationError('El porcentaje debe ser un número entero entre 1 y 100.');
   if (!Number.isInteger(c.decision_seconds) || c.decision_seconds < PILOT_MIN_SECONDS || c.decision_seconds > PILOT_MAX_SECONDS) {
@@ -138,20 +149,42 @@ export class PilotService {
     this.ctx.db.run('INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)', [INIT_082_KEY, notice || nowIso(this.ctx)]);
   }
 
+  /**
+   * 0.11.0: quien ya usaba el piloto (que compraba SIEMPRE) pasa a «sólo con ventaja», con aviso. Se puede volver a
+   * «comprar siempre» para pruebas. Una instalación nueva ya empieza en «ventaja».
+   */
+  init0110() {
+    if (this.ctx.db.get('SELECT 1 FROM settings WHERE key = ?', [INIT_0110_KEY])) return;
+    const r = this.ctx.db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', [SETTINGS_KEY]);
+    if (r) {
+      try {
+        const c = JSON.parse(r.value) as Partial<PilotConfig>;
+        if (c.strategy === undefined) {
+          this.ctx.db.run('INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)', [SETTINGS_KEY, JSON.stringify({ ...c, strategy: 'ventaja', min_edge_pts: PILOT_DEFAULT_EDGE_PTS, max_price: PILOT_DEFAULT_MAX_PRICE })]);
+          this.ctx.db.run('INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)', [NOTICE_KEY, `Actualización 0.11.0: el piloto ahora sólo compra cuando ve ventaja (al menos ${PILOT_DEFAULT_EDGE_PTS} puntos sobre el precio real con comisión) y nunca por encima de ${PILOT_DEFAULT_MAX_PRICE.replace('.', ',')}. Antes compraba siempre, incluso a 0,99 para ganar 1 ¢. Si quieres volver a probar «comprar siempre», cámbialo en «Cómo decide».`]);
+        }
+      } catch { /* configuración ilegible: se usa la por defecto */ }
+    }
+    this.ctx.db.run('INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)', [INIT_0110_KEY, nowIso(this.ctx)]);
+  }
+
   /** Aviso pendiente de la actualización (vacío si no hay). */
   notice(): string | null {
+    const n = this.ctx.db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', [NOTICE_KEY]);
+    if (n?.value) return n.value;
     const r = this.ctx.db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', [INIT_082_KEY]);
     return r && r.value.startsWith('Actualización') ? r.value : null;
   }
 
   dismissNotice() {
     this.ctx.db.run('UPDATE settings SET value = ? WHERE key = ?', [nowIso(this.ctx), INIT_082_KEY]);
+    this.ctx.db.run('DELETE FROM settings WHERE key = ?', [NOTICE_KEY]);
   }
 
   config(): PilotConfig {
     const r = this.ctx.db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', [SETTINGS_KEY]);
     const now = this.ctx.provider.nowSec();
-    const def: PilotConfig = { enabled: false, asset: 'btc', percent: 10, decision_seconds: PILOT_DEFAULT_SECONDS, no_seller: 'assume', effective_from_utc: iso(windowStartFor(now, PILOT_INTERVAL)), updated_at_utc: nowIso(this.ctx) };
+    const def: PilotConfig = { enabled: false, asset: 'btc', percent: 10, decision_seconds: PILOT_DEFAULT_SECONDS, no_seller: 'assume', strategy: 'ventaja', min_edge_pts: PILOT_DEFAULT_EDGE_PTS, max_price: PILOT_DEFAULT_MAX_PRICE, effective_from_utc: iso(windowStartFor(now, PILOT_INTERVAL)), updated_at_utc: nowIso(this.ctx) };
     if (!r) return def;
     try {
       return { ...def, ...(JSON.parse(r.value) as Partial<PilotConfig>) };
@@ -169,13 +202,13 @@ export class PilotService {
   }
 
   /** Guarda la configuración. Moneda, % y momento rigen desde la primera ventana que aún no ha llegado a su decisión. */
-  setConfig(patch: Partial<Pick<PilotConfig, 'enabled' | 'asset' | 'percent' | 'decision_seconds' | 'no_seller'>>) {
+  setConfig(patch: Partial<Pick<PilotConfig, 'enabled' | 'asset' | 'percent' | 'decision_seconds' | 'no_seller' | 'strategy' | 'min_edge_pts' | 'max_price'>>) {
     const cur = this.config();
     const next = { ...cur, ...patch };
     validatePilotConfig(next);
     const now = this.ctx.provider.nowSec();
     if (next.no_seller !== 'assume' && next.no_seller !== 'wait') throw new ValidationError('Opción «si nadie vende» no válida.');
-    const changed = next.asset !== cur.asset || next.percent !== cur.percent || next.decision_seconds !== cur.decision_seconds || next.no_seller !== cur.no_seller || (next.enabled && !cur.enabled);
+    const changed = next.asset !== cur.asset || next.percent !== cur.percent || next.decision_seconds !== cur.decision_seconds || next.no_seller !== cur.no_seller || next.strategy !== cur.strategy || next.min_edge_pts !== cur.min_edge_pts || next.max_price !== cur.max_price || (next.enabled && !cur.enabled);
     if (changed) next.effective_from_utc = iso(this.firstOpenWindow(next.asset, next.decision_seconds, now));
     next.updated_at_utc = nowIso(this.ctx);
     this.ctx.db.run('INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)', [SETTINGS_KEY, JSON.stringify(next)]);
@@ -260,15 +293,16 @@ export class PilotService {
     }
     const t = this.ctx.provider.nowSec();
     const o = e.output;
-    const side: 'Up' | 'Down' = o.p_up >= 0.5 ? 'Up' : 'Down';
-    const book = side === 'Up' ? e.bookUp : e.bookDown;
-    const quote = side === 'Up' ? e.up : e.down;
+    let side: 'Up' | 'Down' = o.p_up >= 0.5 ? 'Up' : 'Down';
+    let book = side === 'Up' ? e.bookUp : e.bookDown;
+    let quote = side === 'Up' ? e.up : e.down;
     const rate = new Decimal(e.p.fee_rate);
-    const sideReason = o.p_up === 0.5
+    let sideReason = o.p_up === 0.5
       ? 'Empate exacto (50 %): por regla fija elige SUBE (Up).'
       : `POLY estima ${pct(o.p_up)} de que SUBA y ${pct(o.p_down)} de que BAJE: elige ${side === 'Up' ? 'SUBE (Up)' : 'BAJA (Down)'}, el lado más probable.`;
     const rec = e.recommendation;
-    const recNote = rec.action === 'none'
+    const edgeMode = cfg.strategy === 'ventaja';
+    let recNote = edgeMode ? '' : rec.action === 'none'
       ? ' El análisis de ventaja decía NO OPERAR; el piloto de prueba compra igualmente el lado más probable.'
       : rec.action === (side === 'Up' ? 'up' : 'down') ? ' El análisis de ventaja también decía OPERAR este lado.' : ' El análisis de ventaja prefería el otro lado; el piloto sigue la dirección más probable.';
     const acct = this.paper.account();
@@ -277,6 +311,36 @@ export class PilotService {
     // Si el % da menos que el mínimo pero hay saldo, se usa el mínimo (como haría Polymarket con la compra más pequeña posible).
     const raisedToMin = pctBudget.lt(PILOT_MIN_ORDER) && balance.gte(PILOT_MIN_ORDER);
     const budget = raisedToMin ? PILOT_MIN_ORDER : pctBudget;
+    /** Modo «ventaja»: evalúa los dos lados al precio REAL recorriendo el libro con este importe (comisión incluida). */
+    let noEdgeWhy: string | null = null;
+    if (edgeMode) {
+      const minEdge = new Decimal(cfg.min_edge_pts).div(100);
+      const cap = new Decimal(cfg.max_price);
+      const cands = (['Up', 'Down'] as const).map((sd) => {
+        const bk = sd === 'Up' ? e.bookUp : e.bookDown;
+        const prob = sd === 'Up' ? o.p_up : o.p_down;
+        if (!bk?.asks.length) return { sd, prob, ok: false, edge: null as Decimal | null, avg: null as Decimal | null, why: `nadie vendía ${sd}` };
+        const { fill, cost } = fitToBudget(bk.asks, budget, rate);
+        if (fill.shares.lte(0)) return { sd, prob, ok: false, edge: null, avg: null, why: `las ofertas de ${sd} no alcanzaban` };
+        const perShare = cost.div(fill.shares);
+        const edge = new Decimal(prob).minus(perShare);
+        const ok = edge.gte(minEdge) && fill.avg_price.lte(cap);
+        return { sd, prob, ok, edge, avg: fill.avg_price, why: '' };
+      });
+      const qual = cands.filter((c) => c.ok).sort((a, b) => b.edge!.cmp(a.edge!));
+      const desc = (c: (typeof cands)[number]) => c.edge === null ? c.why : `${c.sd}: POLY ${pct(c.prob)} contra ${es(c.avg!, 3)} de precio medio → ventaja ${es(c.edge.mul(100), 1)} puntos${c.avg!.gt(cap) ? ` (precio sobre el tope ${es(cap, 2)})` : ''}`;
+      if (qual.length) {
+        const c = qual[0]!;
+        side = c.sd;
+        book = side === 'Up' ? e.bookUp : e.bookDown;
+        quote = side === 'Up' ? e.up : e.down;
+        sideReason = `Con ventaja: ${desc(c)} ≥ ${cfg.min_edge_pts} puntos mínimos.`;
+        recNote = ' Estrategia «sólo con ventaja».';
+      } else {
+        noEdgeWhy = `sin ventaja suficiente (mínimo ${cfg.min_edge_pts} puntos, tope ${es(cap, 2)}): ${cands.map(desc).join('; ')}`;
+        sideReason = `Sin ventaja: ${cands.map(desc).join('; ')}.`;
+      }
+    }
     const decided: PilotDecision = {
       ...base,
       decided_at_utc: iso(t),
@@ -315,6 +379,14 @@ export class PilotService {
       return noBuy(`${why} y siguió así hasta ${PILOT_CLOSE_MARGIN} s antes del cierre. En Polymarket real tampoco se habría podido comprar.`);
     };
     if (t > end - 5) return noBuy('los datos llegaron cuando la ventana ya estaba cerrando.');
+    if (noEdgeWhy) {
+      // Sigue mirando cada paso hasta 10 s antes del cierre: compra en el primer momento con ventaja.
+      if (!lastChance && this.ctx.provider.nowSec() + 5 <= hardDeadline) {
+        this.waiting.set(slug, { ...w0, reason: noEdgeWhy, row: decided });
+        return null;
+      }
+      return noBuy(`${noEdgeWhy}. Siguió mirando hasta ${PILOT_CLOSE_MARGIN} s antes del cierre y la ventaja no apareció: no compra (es lo correcto si el precio ya descuenta lo que ve POLY).`);
+    }
     // El mínimo se aplica al importe decidido (saldo × %), no a lo que queda tras restar la comisión.
     const budgetTxt = raisedToMin ? `${usd(budget)} (el ${cfg.percent} % de ${usd(balance)} eran ${usd(pctBudget)}; se usa el mínimo de ${usd(PILOT_MIN_ORDER)})` : `${cfg.percent} % de ${usd(balance)}`;
     /** Registra la compra: con el libro real o, si nadie vendía, a precio supuesto (marcado). */

@@ -7,6 +7,7 @@ import { ago, FLAG_LABEL, usd, utc } from './format';
 // ---------------- Iconos (trazos propios, 24×24) ----------------
 const P = (d: string) => <path d={d} />;
 const icons: Record<string, JSX.Element> = {
+  lab: <>{P('M9 3h6')}{P('M10 3v6L4.5 18.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3')}{P('M7 15h10')}</>,
   home: <>{P('M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z')}</>,
   updown: <>{P('M7 20V5')}{P('m3 9 4-4 4 4')}{P('M17 4v15')}{P('m13 15 4 4 4-4')}</>,
   markets: <>{P('M4 19h16')}{P('M7 16V9')}{P('M12 16V5')}{P('M17 16v-4')}</>,

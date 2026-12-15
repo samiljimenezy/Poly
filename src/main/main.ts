@@ -150,6 +150,19 @@ async function start() {
     log,
     feed,
     marketFeed,
+    labDir: path.join(dataDir, 'lab'),
+    historyFetch: process.env.POLY_SIMULATE_OFFLINE === '1'
+      ? async () => { throw new TypeError('fetch failed (red desactivada para pruebas)'); }
+      : async (url: string) => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 90_000);
+        try {
+          const r = await fetch(url, { signal: ctrl.signal });
+          return { status: r.status, body: r.status === 200 ? Buffer.from(await r.arrayBuffer()) : Buffer.alloc(0) };
+        } finally {
+          clearTimeout(timer);
+        }
+      },
     onProgress: (task, done, total) => win?.webContents.send('poly:progress', { task, done, total }),
   });
   // --demo / POLY_DEMO=1 sólo fijan el ajuste inicial; luego se puede cambiar desde Ajustes.
@@ -300,6 +313,15 @@ async function handle(method: Method, a: any): Promise<unknown> { // eslint-disa
       const content = a.format === 'json' ? JSON.stringify(c.pilot.exportJson(APP_VERSION), null, 2) : '\uFEFF' + c.pilot.exportCsv();
       fs.writeFileSync(r.filePath, content, 'utf8');
       return { path: r.filePath, rows: c.pilot.exportRows().length };
+    }
+    case 'lab.export': {
+      const run = c.lab.getRun(a.id);
+      if (!run) throw new Error('Análisis no encontrado.');
+      const def = `POLY-laboratorio-${run.data_mode}-${run.created_at_utc.slice(0, 10)}.${a.format}`;
+      const r = await dialog.showSaveDialog(win!, { title: 'Exportar análisis del Laboratorio', defaultPath: path.join(app.getPath('documents'), def), filters: [{ name: a.format.toUpperCase(), extensions: [a.format] }] });
+      if (r.canceled || !r.filePath) return null;
+      fs.writeFileSync(r.filePath, a.format === 'json' ? JSON.stringify(run, null, 2) : '\uFEFF' + c.lab.exportCsv(a.id), 'utf8');
+      return { path: r.filePath };
     }
     case 'data.import': {
       const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters: [{ name: 'Exportación POLY', extensions: ['json'] }] });

@@ -54,6 +54,8 @@ Verificado el **2026-12-13** en la documentación oficial (`docs.polymarket.com`
 | data-api | `GET https://data-api.polymarket.com/v2/prices-history` | `token_id`, `interval` (`1d`,`1w`,`1m`,`max`), `bucket_seconds` (300/3600/14400/43200), `cursor` (≤6 páginas) | 5 min |
 | data-api | `GET /v2/prices-history` (rango) | `token_id`, `start`, `end` (≤15 días), `bucket_seconds` 60 (ventanas de los últimos 7 días) o 300 | 15 s (vivo) |
 | Gamma | `GET /events/slug/{slug}` | ventanas Up/Down (actual, siguiente, anteriores, dataset) | 5 s abierta · 1 h resuelta |
+| Binance (historia) | `GET https://data.binance.vision/data/spot/daily/klines/{SYM}/1s/{SYM}-1s-{AAAA-MM-DD}.zip` y `.CHECKSUM` | velas de 1 s del contado, un archivo por día (Laboratorio, 0.11.0) | se procesa y se borra |
+| Binance (historia) | `GET https://data.binance.vision/data/futures/um/daily/klines/{SYM}/1m/{SYM}-1m-{AAAA-MM-DD}.zip` y `.CHECKSUM` | velas de 1 min de futuros USD-M (opcional) | se procesa y se borra |
 | Binance | `GET /api/v3/klines` | `symbol`, `interval=1m`, `startTime`, `endTime`, `limit=1000` (referencia) | 10 s |
 
 ## Semántica importante

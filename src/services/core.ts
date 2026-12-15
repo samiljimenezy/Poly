@@ -22,6 +22,11 @@ import { PilotService } from './pilot';
 import { LiveService } from './live';
 import type { PriceFeed } from '../connectors/rtds';
 import type { MarketFeed } from '../connectors/clobws';
+import os from 'node:os';
+import path from 'node:path';
+import { BinanceHistorySource, SimulatedHistorySource, type BinaryFetch } from '../connectors/binanceHistory';
+import { LabStore } from '../storage/labStore';
+import { LabService } from './lab';
 
 export interface CoreOptions {
   db: Db;
@@ -34,6 +39,10 @@ export interface CoreOptions {
   feed?: PriceFeed;
   /** Libro y operaciones en tiempo real (canal de mercado CLOB). Sin él, REST. */
   marketFeed?: MarketFeed;
+  /** Carpeta del Laboratorio (filas de aprendizaje comprimidas, fuera de la base). */
+  labDir?: string;
+  /** Descarga binaria para la historia pública de Binance. Sin ella, el Laboratorio real no puede descargar. */
+  historyFetch?: BinaryFetch;
 }
 
 export function createCore(o: CoreOptions) {
@@ -54,8 +63,12 @@ export function createCore(o: CoreOptions) {
   const forward = new ForwardTester(ctx, paper, measure);
   const pilot = new PilotService(ctx, paper, forward);
   const live = new LiveService(ctx, o.feed, o.marketFeed);
+  const simHistory = new SimulatedHistorySource();
+  const realHistory = new BinanceHistorySource(o.historyFetch ?? (async () => { throw new Error('descarga de historia no disponible en este entorno'); }));
+  const lab = new LabService(ctx, new LabStore(o.labDir ?? path.join(os.tmpdir(), `poly-lab-${process.pid}`)), () => (ctx.provider.source === 'fixture-simulado' ? simHistory : realHistory), (d, t) => o.onProgress?.('lab', d, t));
   pilot.init();
   pilot.init082();
+  pilot.init0110();
   // 0.8.1: la caché HTTP no debe inflar la base (llegó a 70 MB que se reescribían en cada guardado).
   {
     const freed = new Cache(ctx).prune();
@@ -142,6 +155,13 @@ export function createCore(o: CoreOptions) {
     'pilot.dismissNotice': () => { pilot.dismissNotice(); return true; },
     'pilot.recheck': async () => { paper.recheckNow(); await paper.settle(); return { synced: pilot.sync() }; },
     'paper.view': () => track(paper.view()),
+    'lab.status': () => lab.status(),
+    'lab.start': (a) => lab.start(a),
+    'lab.cancel': () => lab.cancel(),
+    'lab.analyze': async (a) => { await lab.idle(); return lab.analyze(a ?? {}); },
+    'lab.runs': (a) => lab.runs(a?.limit ?? 20),
+    'lab.getRun': (a) => lab.getRun(a.id),
+    'lab.clear': () => lab.clearData(),
     'paper.summary': () => paper.summary(),
     'paper.deposit': (a) => paper.deposit(a.amount),
     'paper.withdraw': (a) => paper.withdraw(a.amount),
@@ -191,7 +211,7 @@ export function createCore(o: CoreOptions) {
   };
 
   return {
-    ctx, markets, journal, backtest, updown, forward, pilot, live, paper, data, updates, status, handlers,
+    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, paper, data, updates, status, handlers,
     /** Un paso del programador: marcador/medición y piloto de prueba en paralelo (cada uno con su propio cerrojo). */
     async tick() {
       const [fw, pl] = await Promise.all([forward.tick(), pilot.tick()]);

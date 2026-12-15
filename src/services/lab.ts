@@ -1,0 +1,392 @@
+/**
+ * Laboratorio (0.11.0): ¿algún modelo predice las ventanas Up/Down de 5 min mejor que el modelo actual?
+ *
+ * 1. Descarga historia pública de Binance (velas de 1 s del contado; opcional 1 min de futuros), día por día,
+ *    verifica cada archivo y guarda SOLO las filas de aprendizaje (no las velas crudas). Reanudable.
+ * 2. Prueba «hacia delante» (walk-forward): entrena con días anteriores y evalúa con días posteriores que el modelo
+ *    no vio. Nunca al revés. Cada señal usa sólo datos anteriores a su instante (features.ts).
+ * 3. Compara: modelo base (paseo aleatorio, el de POLY hasta 0.10.0), modelo que aprende (regresión logística),
+ *    azar e «impulso». Simula compras con comisión a precios SUPUESTOS (no hay libro histórico de Polymarket):
+ *    al abrir la ventana, 50 ¢; después, el precio justo del modelo base. Todo marcado como aproximado.
+ *
+ * Diferencia de fuente: Polymarket resuelve con Chainlink; aquí el resultado se reconstruye con Binance.
+ * Coinciden casi siempre; las ventanas que cierran a menos de 1 pb se cuentan aparte («al filo»).
+ */
+import { ALL_FEATURES, CHECKPOINTS, computeFeatures, FEATURE_LABEL, joinSeries, windowOutcome, WINDOW_SECONDS, type FeatureName, type Series } from '../analytics/features';
+import { brierGain, fitLogistic, predictLogistic, score, simulateTrades, type LogisticModel } from '../analytics/lab';
+import { dayOf, dayStartSec, type HistAsset, type HistorySource, type KlineDay } from '../connectors/binanceHistory';
+import type { LabCheckpointResult, LabConfig, LabJob, LabRunSummary, LabStatus, LabAsset } from '../shared/contracts';
+import { ValidationError } from '../analytics/engine';
+import type { LabDayRows, LabStore } from '../storage/labStore';
+import { nowIso, type ServiceContext } from './context';
+import { CRYPTO_FEE_RATE_DOCS } from './updown';
+
+export const LAB_ASSETS: LabAsset[] = ['btc', 'eth', 'sol'];
+export const LAB_MIN_DAYS = 14;
+export const LAB_MAX_DAYS = 365;
+export const LAB_DEFAULT: LabConfig = { assets: ['btc'], days: 90, futures: true };
+/** Aproximado: un día de velas de 1 s comprimido ronda 2–3 MB por moneda; 1 min de futuros, ~0,1 MB. */
+export const LAB_ESTIMATE_MB = { spot: 2.5, futures: 0.1 };
+export const LAB_MODEL_KIND = 'lab-logistic';
+export const LAB_MIN_EDGE = 0.03;
+/** Ventanas que cierran a menos de esto (pb) se marcan «al filo»: Binance y Chainlink pueden discrepar. */
+export const EDGE_CASE_BPS = 1;
+
+const yieldNow = () => new Promise<void>((r) => setImmediate(r));
+const round = (v: number) => (Number.isFinite(v) ? Math.round(v * 1e5) / 1e5 : null);
+
+export interface StoredLabModel {
+  version: 1;
+  features_all: string[];
+  /** Un modelo por momento (segundos antes del cierre). */
+  checkpoints: Record<string, LogisticModel>;
+  trained_from: string;
+  trained_to: string;
+  assets: LabAsset[];
+}
+
+function idleJob(): LabJob {
+  return { state: 'inactivo', done: 0, total: 0, current: null, bytes_downloaded: 0, skipped: [], message: '', started_at_utc: null, finished_at_utc: null, config: null };
+}
+
+export class LabService {
+  private job: LabJob = idleJob();
+  private cancelFlag = false;
+  private running: Promise<void> | null = null;
+
+  constructor(
+    private ctx: ServiceContext,
+    private store: LabStore,
+    private source: () => HistorySource,
+    private onProgress: (done: number, total: number) => void = () => {},
+  ) {}
+
+  private get simulated() {
+    return this.source().simulated;
+  }
+  private get dataMode(): 'simulado' | 'real' {
+    return this.simulated ? 'simulado' : 'real';
+  }
+
+  validate(c: LabConfig): LabConfig {
+    const assets = [...new Set(c.assets)].filter((a) => LAB_ASSETS.includes(a));
+    if (!assets.length) throw new ValidationError('Elige al menos una moneda.');
+    if (!Number.isInteger(c.days) || c.days < LAB_MIN_DAYS || c.days > LAB_MAX_DAYS) throw new ValidationError(`Los días deben estar entre ${LAB_MIN_DAYS} y ${LAB_MAX_DAYS}: con menos no hay tramos suficientes para entrenar y probar.`);
+    return { assets: LAB_ASSETS.filter((a) => assets.includes(a)), days: c.days, futures: !!c.futures };
+  }
+
+  status(): LabStatus {
+    const stored = LAB_ASSETS.map((asset) => {
+      const days = this.store.days(this.simulated, asset);
+      return { asset, days: days.length, first_day: days[0] ?? null, last_day: days[days.length - 1] ?? null, rows: days.length * (WINDOW_SECONDS === 300 ? 288 * CHECKPOINTS.length : 0), with_futures: 0 };
+    });
+    return { data_mode: this.dataMode, job: { ...this.job, skipped: this.job.skipped.slice(-50) }, stored, store_bytes: this.store.bytes(), estimate_mb_per_day: LAB_ESTIMATE_MB, last_run: this.runs(1)[0] ?? null };
+  }
+
+  /** Empieza (o reanuda) la descarga y el análisis en segundo plano. */
+  start(cfg: LabConfig): LabStatus {
+    if (this.running) throw new ValidationError('El Laboratorio ya está trabajando. Espera o cancela.');
+    const c = this.validate(cfg);
+    this.cancelFlag = false;
+    this.job = { ...idleJob(), state: 'descargando', config: c, started_at_utc: nowIso(this.ctx), message: 'Preparando…' };
+    this.running = this.runJob(c)
+      .catch((e) => {
+        this.job.state = 'error';
+        this.job.message = (e as Error).message;
+        this.ctx.log('warn', `laboratorio: ${(e as Error).message}`);
+      })
+      .finally(() => {
+        this.job.finished_at_utc = nowIso(this.ctx);
+        this.running = null;
+      });
+    return this.status();
+  }
+
+  cancel() {
+    if (this.running) this.cancelFlag = true;
+    return this.status();
+  }
+
+  /** Espera a que termine el trabajo en curso (pruebas). */
+  async idle() {
+    while (this.running) await this.running;
+  }
+
+  /** Días completos (UTC) pedidos: de `days` atrás hasta ayer. */
+  requestedDays(days: number): string[] {
+    const today = dayStartSec(dayOf(this.ctx.provider.nowSec()));
+    const out: string[] = [];
+    for (let i = days; i >= 1; i--) out.push(dayOf(today - i * 86400));
+    return out;
+  }
+
+  private async runJob(c: LabConfig) {
+    const dates = this.requestedDays(c.days);
+    this.job.total = dates.length * c.assets.length;
+    const src = this.source();
+    const prevSpot = new Map<HistAsset, KlineDay>();
+    const prevFut = new Map<HistAsset, KlineDay>();
+    const load = async (asset: HistAsset, market: 'spot' | 'futures', day: string) => {
+      this.job.current = `${asset.toUpperCase()} ${day}${market === 'futures' ? ' (futuros)' : ''}`;
+      const d = await src.fetchDay(asset, market, day);
+      if (d) this.job.bytes_downloaded += d.bytes;
+      return d;
+    };
+    for (const day of dates) {
+      if (this.cancelFlag) { this.job.state = 'cancelado'; this.job.message = 'Cancelado. Lo ya procesado se conserva; al volver a empezar sigue donde quedó.'; return; }
+      const prevDay = dayOf(dayStartSec(day) - 86400);
+      const todo = c.assets.filter((a) => {
+        const r = this.store.read(this.simulated, a, day);
+        return !r || (c.futures && !r.has_futures) || (c.assets.length > 1 && !r.has_peers);
+      });
+      if (!todo.length) {
+        this.job.done += c.assets.length;
+        this.job.message = `${day}: ya estaba procesado`;
+        this.onProgress(this.job.done, this.job.total);
+        continue;
+      }
+      // Todas las monedas del día (para las señales cruzadas) y el día anterior (continuidad de 1 h de volatilidad y del promedio de apertura).
+      const spot = new Map<HistAsset, Series>();
+      const fut = new Map<HistAsset, Series | null>();
+      for (const a of c.assets) {
+        if (prevSpot.get(a)?.day !== prevDay) {
+          const p = await load(a, 'spot', prevDay).catch(() => null);
+          if (p) prevSpot.set(a, p); else prevSpot.delete(a);
+        }
+        const cur = await load(a, 'spot', day);
+        if (!cur) {
+          this.job.skipped.push({ asset: a, day, reason: 'Binance aún no publica ese día (o no existe)' });
+          prevSpot.delete(a);
+          continue;
+        }
+        if (cur.missing > 86400 * 0.2) {
+          this.job.skipped.push({ asset: a, day, reason: `faltan ${Math.round((cur.missing / 864))} % de los segundos` });
+          prevSpot.set(a, cur);
+          continue;
+        }
+        const pv = prevSpot.get(a);
+        spot.set(a, pv && pv.day === prevDay ? joinSeries([pv, cur]) : cur);
+        prevSpot.set(a, cur);
+        if (c.futures) {
+          if (prevFut.get(a)?.day !== prevDay) {
+            const p = await load(a, 'futures', prevDay).catch(() => null);
+            if (p) prevFut.set(a, p); else prevFut.delete(a);
+          }
+          const cf = await load(a, 'futures', day).catch((e) => { this.ctx.log('warn', `laboratorio futuros ${a} ${day}: ${(e as Error).message}`); return null; });
+          const pf = prevFut.get(a);
+          fut.set(a, cf ? (pf && pf.day === prevDay ? joinSeries([pf, cf]) : cf) : null);
+          if (cf) prevFut.set(a, cf);
+        }
+        await yieldNow();
+      }
+      for (const a of todo) {
+        const s = spot.get(a);
+        if (s) {
+          const peers = c.assets.filter((b) => b !== a).map((b) => spot.get(b)).filter((x): x is Series => !!x);
+          const rows = this.buildDayRows(a, day, { spot: s, peers: peers.length === c.assets.length - 1 && peers.length ? peers : undefined, futures: fut.get(a) ?? null });
+          this.store.write(rows);
+        }
+        this.job.done++;
+        this.onProgress(this.job.done, this.job.total);
+        await yieldNow();
+      }
+      this.job.done += c.assets.length - todo.length;
+      this.job.message = `${day}: procesado`;
+    }
+    this.job.current = null;
+    this.job.state = 'analizando';
+    this.job.message = 'Entrenando y probando modelos…';
+    await this.analyze({ assets: c.assets });
+    this.job.state = 'listo';
+    this.job.message = 'Listo.';
+  }
+
+  /** Filas de aprendizaje de todas las ventanas que EMPIEZAN en ese día. */
+  buildDayRows(asset: LabAsset, day: string, inp: { spot: Series; peers?: Series[]; futures?: Series | null }): LabDayRows {
+    const t0 = dayStartSec(day);
+    const out: LabDayRows = { v: 1, asset, day, simulated: this.simulated, features: [...ALL_FEATURES], has_peers: !!inp.peers?.length, has_futures: !!inp.futures, start: [], left: [], p: [], y: [], move: [], x: [] };
+    for (let start = t0; start < t0 + 86400; start += WINDOW_SECONDS) {
+      const o = windowOutcome(inp.spot, start);
+      if (!o) continue;
+      for (const left of CHECKPOINTS) {
+        const f = computeFeatures(inp, start, start + WINDOW_SECONDS - left);
+        if (!f) continue;
+        out.start.push(start);
+        out.left.push(left);
+        out.p.push(round(f.p_base)!);
+        out.y.push(o.up ? 1 : 0);
+        out.move.push(Math.round(o.move_bps * 100) / 100);
+        out.x.push(f.x.map(round));
+      }
+    }
+    return out;
+  }
+
+  /** Prueba hacia delante con lo guardado y deja activo el modelo entrenado con todo. */
+  async analyze(opts: { assets?: LabAsset[]; min_edge?: number } = {}): Promise<LabRunSummary> {
+    const assets = (opts.assets?.length ? opts.assets : LAB_ASSETS).filter((a) => this.store.days(this.simulated, a).length);
+    if (!assets.length) throw new ValidationError('No hay historia descargada. Pulsa «Descargar y analizar».');
+    const minEdge = opts.min_edge ?? LAB_MIN_EDGE;
+    const allDays = [...new Set(assets.flatMap((a) => this.store.days(this.simulated, a)))].sort();
+    if (allDays.length < LAB_MIN_DAYS) throw new ValidationError(`Hay ${allDays.length} días procesados; hacen falta al menos ${LAB_MIN_DAYS}.`);
+    const foldDays = Math.max(7, Math.ceil(allDays.length / 5));
+    const foldOf = (day: string) => Math.floor(allDays.indexOf(day) / foldDays);
+    const nFolds = Math.ceil(allDays.length / foldDays);
+    const files: LabDayRows[] = [];
+    for (const a of assets) for (const d of this.store.days(this.simulated, a)) { const r = this.store.read(this.simulated, a, d); if (r) files.push(r); }
+    const results: LabCheckpointResult[] = [];
+    const finalModels: Record<string, LogisticModel> = {};
+    let edgeCases = 0;
+    let totalWindows = 0;
+    for (const left of CHECKPOINTS) {
+      // Filas de este momento.
+      const X: number[][] = [];
+      const Y: number[] = [];
+      const P: number[] = [];
+      const F: number[] = [];
+      const M: number[] = [];
+      for (const f of files) {
+        const fold = foldOf(f.day);
+        for (let i = 0; i < f.left.length; i++) {
+          if (f.left[i] !== left) continue;
+          X.push(f.x[i]!.map((v) => (v === null ? NaN : v)));
+          Y.push(f.y[i]!);
+          P.push(f.p[i]!);
+          F.push(fold);
+          M.push(f.move[i]!);
+        }
+      }
+      if (left === 300) { totalWindows = Y.length; edgeCases = M.filter((m) => Math.abs(m) < EDGE_CASE_BPS).length; }
+      // Señales disponibles en ≥ 90 % de las filas.
+      const feats = ALL_FEATURES.map((name, j) => ({ name, j, ok: X.filter((r) => Number.isFinite(r[j]!)).length / Math.max(1, X.length) })).filter((f) => f.ok >= 0.9);
+      const cols = feats.map((f) => f.j);
+      const complete = X.map((r) => cols.every((j) => Number.isFinite(r[j]!)));
+      const sub = (k: number) => cols.map((j) => X[k]![j]!);
+      const pm: number[] = [];
+      const pb: number[] = [];
+      const yy: number[] = [];
+      const mom: number[] = [];
+      const price: number[] = [];
+      let dropped = 0;
+      for (let fold = 1; fold < nFolds; fold++) {
+        const tr: number[][] = [];
+        const ty: number[] = [];
+        for (let k = 0; k < X.length; k++) if (F[k]! < fold && complete[k]) { tr.push(sub(k)); ty.push(Y[k]!); }
+        if (tr.length < 200) continue;
+        const m = fitLogistic(tr, ty, feats.map((f) => f.name));
+        for (let k = 0; k < X.length; k++) {
+          if (F[k] !== fold) continue;
+          if (!complete[k]) { dropped++; continue; }
+          pm.push(predictLogistic(m, sub(k)));
+          pb.push(P[k]!);
+          yy.push(Y[k]!);
+          const r60 = X[k]![ALL_FEATURES.indexOf('z_ret_60')]!;
+          mom.push(Number.isFinite(r60) ? (r60 >= 0 ? 1 : 0) : 1);
+          price.push(left === 300 ? 0.5 : P[k]!);
+        }
+        await yieldNow();
+      }
+      // Modelo final con todo (el que se usará en vivo).
+      const allX: number[][] = [];
+      const allY: number[] = [];
+      for (let k = 0; k < X.length; k++) if (complete[k]) { allX.push(sub(k)); allY.push(Y[k]!); }
+      const fm = allX.length >= 200 ? fitLogistic(allX, allY, feats.map((f) => f.name)) : null;
+      if (fm) finalModels[String(left)] = fm;
+      await yieldNow();
+      const g = brierGain(pb, pm, yy);
+      results.push({
+        seconds_left: left,
+        test_rows: yy.length,
+        dropped_rows: dropped,
+        up_share: yy.length ? yy.reduce((a, b) => a + b, 0) / yy.length : 0,
+        base: score(pb, yy),
+        model: score(pm, yy),
+        momentum_accuracy: yy.length ? mom.filter((v, i) => v === yy[i]).length / yy.length : 0,
+        gain: g.gain,
+        gain_z: g.z,
+        sim_model: simulateTrades(pm, price, yy, CRYPTO_FEE_RATE_DOCS, minEdge, left === 300 ? 'precio supuesto 50 ¢ al abrir' : 'precio supuesto = probabilidad del modelo base'),
+        features: feats.map((f) => f.name),
+        top_features: fm
+          ? fm.features.map((f, j) => ({ feature: f, label: FEATURE_LABEL[f as FeatureName] ?? f, weight: fm.beta[j + 1]! })).sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, 5)
+          : [],
+      });
+    }
+    const v = verdictOf(results);
+    const notes = [
+      'Resultado reconstruido con precios de Binance; Polymarket resuelve con Chainlink (casi siempre coinciden).',
+      `${edgeCases} de ${totalWindows} ventanas (${totalWindows ? ((edgeCases / totalWindows) * 100).toFixed(1) : '0'} %) cerraron a menos de ${EDGE_CASE_BPS} pb del precio a superar: ahí la fuente puede cambiar el resultado.`,
+      'Ganancias simuladas a precios SUPUESTOS (no hay libro histórico de Polymarket): son aproximadas.',
+      `Comisión usada: ${CRYPTO_FEE_RATE_DOCS} × precio × (1 − precio) por participación.`,
+    ];
+    if (this.simulated) notes.unshift('DATOS SIMULADOS (modo demostración): no dicen nada del mercado real.');
+    const id = this.ctx.newId();
+    let modelId: string | null = null;
+    if (Object.keys(finalModels).length) {
+      modelId = this.ctx.newId();
+      const params: StoredLabModel = { version: 1, features_all: [...ALL_FEATURES], checkpoints: finalModels, trained_from: allDays[0]!, trained_to: allDays[allDays.length - 1]!, assets };
+      this.ctx.db.tx(() => {
+        this.ctx.db.run('UPDATE models SET active = 0 WHERE kind = ? AND data_mode = ?', [LAB_MODEL_KIND, this.dataMode]);
+        this.ctx.db.run('INSERT INTO models(id, kind, data_mode, created_at_utc, trained_from, trained_to, rows, params, metrics, active, source) VALUES (?,?,?,?,?,?,?,?,?,1,?)', [
+          modelId!, LAB_MODEL_KIND, this.dataMode, nowIso(this.ctx), params.trained_from, params.trained_to, totalWindows, JSON.stringify(params), JSON.stringify({ verdict: v.verdict }), `lab:${id}`,
+        ]);
+      });
+    }
+    const summary: LabRunSummary = {
+      id, created_at_utc: nowIso(this.ctx), data_mode: this.dataMode, assets, first_day: allDays[0]!, last_day: allDays[allDays.length - 1]!, days: allDays.length, folds: nFolds,
+      min_edge: minEdge, fee_rate: CRYPTO_FEE_RATE_DOCS, verdict: v.verdict, verdict_text: v.text, checkpoints: results, model_id: modelId, notes,
+    };
+    this.ctx.db.run('INSERT INTO lab_runs(id, created_at_utc, data_mode, config, verdict, summary, app_version) VALUES (?,?,?,?,?,?,?)', [
+      id, summary.created_at_utc, this.dataMode, JSON.stringify({ assets, min_edge: minEdge }), v.verdict, JSON.stringify(summary), this.ctx.appVersion,
+    ]);
+    this.ctx.db.saveNow();
+    return summary;
+  }
+
+  runs(limit = 20): LabRunSummary[] {
+    return this.ctx.db.all<{ summary: string }>('SELECT summary FROM lab_runs WHERE data_mode = ? ORDER BY created_at_utc DESC LIMIT ?', [this.dataMode, limit]).map((r) => JSON.parse(r.summary) as LabRunSummary);
+  }
+
+  getRun(id: string): LabRunSummary | null {
+    const r = this.ctx.db.get<{ summary: string }>('SELECT summary FROM lab_runs WHERE id = ?', [id]);
+    return r ? (JSON.parse(r.summary) as LabRunSummary) : null;
+  }
+
+  /** Modelo activo entrenado por el Laboratorio (para el pronóstico en vivo). */
+  activeModel(): { id: string; params: StoredLabModel; created_at_utc: string } | null {
+    const r = this.ctx.db.get<{ id: string; params: string; created_at_utc: string }>('SELECT id, params, created_at_utc FROM models WHERE kind = ? AND data_mode = ? AND active = 1 ORDER BY created_at_utc DESC LIMIT 1', [LAB_MODEL_KIND, this.dataMode]);
+    return r ? { id: r.id, params: JSON.parse(r.params) as StoredLabModel, created_at_utc: r.created_at_utc } : null;
+  }
+
+  exportCsv(id: string): string {
+    const r = this.getRun(id);
+    if (!r) throw new ValidationError('Análisis no encontrado.');
+    const head = ['segundos_al_cierre', 'filas_prueba', 'aciertos_base', 'aciertos_modelo', 'margen_aciertos', 'brier_base', 'brier_modelo', 'mejora_brier', 'z_mejora', 'aciertos_impulso', 'compras_simuladas', 'ganancia_por_dolar', 'margen_ganancia', 'precio_supuesto'];
+    const lines = [head.join(',')];
+    for (const c of r.checkpoints) {
+      lines.push([c.seconds_left, c.test_rows, c.base.accuracy.toFixed(4), c.model.accuracy.toFixed(4), c.model.accuracy_ci.toFixed(4), c.base.brier.toFixed(5), c.model.brier.toFixed(5), c.gain.toFixed(6), c.gain_z.toFixed(2), c.momentum_accuracy.toFixed(4), c.sim_model.trades, c.sim_model.roi.toFixed(4), c.sim_model.roi_ci.toFixed(4), `"${c.sim_model.price_note}"`].join(','));
+    }
+    return lines.join('\n');
+  }
+
+  clearData() {
+    if (this.running) throw new ValidationError('Cancela el trabajo en curso antes de borrar.');
+    this.store.clear(this.simulated);
+    return this.status();
+  }
+}
+
+/** Veredicto honesto: verde sólo si mejora con claridad (z ≥ 2) en varios momentos y alguna compra simulada gana con margen. */
+export function verdictOf(rs: LabCheckpointResult[]): { verdict: 'verde' | 'rojo' | 'gris'; text: string } {
+  const better = rs.filter((r) => r.gain_z >= 2).length;
+  const worse = rs.filter((r) => r.gain_z <= -2).length;
+  const sims = rs.filter((r) => r.sim_model.trades >= 100);
+  const winning = sims.filter((r) => r.sim_model.roi - r.sim_model.roi_ci > 0);
+  const losing = sims.length > 0 && sims.every((r) => r.sim_model.roi + r.sim_model.roi_ci < 0);
+  if (better >= 3 && worse === 0 && winning.length > 0) {
+    return { verdict: 'verde', text: `El modelo que aprende predice mejor que el modelo base en ${better} de ${rs.length} momentos, en días que no vio, y la compra simulada gana con margen en ${winning.map((r) => `${r.seconds_left} s`).join(', ')}. Falta confirmarlo en vivo contra el precio real de Polymarket.` };
+  }
+  if (worse >= 3 || (better === 0 && losing)) {
+    return { verdict: 'rojo', text: `El modelo que aprende no mejora al modelo base${worse ? ` (empeora en ${worse} momentos)` : ''} y las compras simuladas pierden. Con estas señales no hay ventaja demostrada.` };
+  }
+  return { verdict: 'gris', text: `Sin conclusión: mejora con claridad en ${better} de ${rs.length} momentos${worse ? ` y empeora en ${worse}` : ''}, y ${winning.length ? 'alguna' : 'ninguna'} compra simulada gana con margen. Más días de historia o el vivo pueden aclararlo.` };
+}

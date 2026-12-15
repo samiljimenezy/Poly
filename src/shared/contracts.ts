@@ -6,7 +6,7 @@
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.12.0';
+export const CONTRACT_VERSION = '1.13.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -306,6 +306,16 @@ export interface PilotConfig {
    * `wait` = reintentar hasta 10 s antes del cierre y, si no aparece vendedor, no comprar.
    */
   no_seller: 'assume' | 'wait';
+  /**
+   * 1.13.0 — Estrategia: `siempre` = compra el lado más probable aunque no haya ventaja (sólo para probar);
+   * `ventaja` = compra sólo si (probabilidad − precio real recorriendo el libro − comisión) ≥ `min_edge_pts` puntos
+   * y el precio medio no supera `max_price`; si no, reintenta hasta el cierre y, si nunca aparece, no compra.
+   */
+  strategy: 'siempre' | 'ventaja';
+  /** Ventaja mínima en puntos porcentuales (0–30). */
+  min_edge_pts: number;
+  /** Tope de precio medio por participación (0,50–0,99), string decimal. */
+  max_price: string;
   /** Inicio (UTC) de la primera ventana en la que rige esta configuración. */
   effective_from_utc: IsoUtc;
   updated_at_utc: IsoUtc;
@@ -461,4 +471,76 @@ export interface LiveTrade {
   size: DecimalString;
   /** `ws` = canal en tiempo real; `data-api` = /v2/trades; `simulado` = demostración. */
   source: 'ws' | 'data-api' | 'simulado';
+}
+
+// ─────────────────────────── Laboratorio (1.13.0, esquema v8) ───────────────────────────
+
+export type LabAsset = 'btc' | 'eth' | 'sol';
+export interface LabConfig {
+  assets: LabAsset[];
+  /** Días completos hacia atrás desde ayer (UTC). */
+  days: number;
+  /** Incluir velas de 1 min de futuros USD-M (diferencia con el contado y flujo en futuros). */
+  futures: boolean;
+}
+export type LabJobState = 'inactivo' | 'descargando' | 'analizando' | 'listo' | 'cancelado' | 'error';
+export interface LabJob {
+  state: LabJobState;
+  /** Archivos (moneda × día) procesados / totales. */
+  done: number;
+  total: number;
+  current: string | null;
+  bytes_downloaded: number;
+  /** Días no publicados aún (404) u omitidos, con motivo. */
+  skipped: { asset: LabAsset; day: string; reason: string }[];
+  message: string;
+  started_at_utc: string | null;
+  finished_at_utc: string | null;
+  config: LabConfig | null;
+}
+export interface LabStoredAsset { asset: LabAsset; days: number; first_day: string | null; last_day: string | null; rows: number; with_futures: number }
+export interface LabStatus {
+  data_mode: 'simulado' | 'real';
+  job: LabJob;
+  stored: LabStoredAsset[];
+  store_bytes: number;
+  /** Estimación aproximada de descarga por día y moneda (MB). */
+  estimate_mb_per_day: { spot: number; futures: number };
+  last_run: LabRunSummary | null;
+}
+export interface LabModelScore { n: number; accuracy: number; accuracy_ci: number; brier: number; logloss: number; buckets: { from: number; to: number; n: number; mean_forecast: number; observed: number }[] }
+export interface LabTradeSim { trades: number; wins: number; roi: number; roi_ci: number; pnl: number; price_note: string }
+export interface LabCheckpointResult {
+  seconds_left: number;
+  test_rows: number;
+  dropped_rows: number;
+  up_share: number;
+  base: LabModelScore;
+  model: LabModelScore;
+  /** Aciertos de «sigue el impulso del último minuto». */
+  momentum_accuracy: number;
+  /** Mejora de Brier del modelo sobre el base (positiva = mejor) y su estadístico z. */
+  gain: number;
+  gain_z: number;
+  sim_model: LabTradeSim;
+  features: string[];
+  /** Señales que más pesan en el modelo final (coeficiente estandarizado). */
+  top_features: { feature: string; label: string; weight: number }[];
+}
+export interface LabRunSummary {
+  id: string;
+  created_at_utc: string;
+  data_mode: 'simulado' | 'real';
+  assets: LabAsset[];
+  first_day: string;
+  last_day: string;
+  days: number;
+  folds: number;
+  min_edge: number;
+  fee_rate: number;
+  verdict: 'verde' | 'rojo' | 'gris';
+  verdict_text: string;
+  checkpoints: LabCheckpointResult[];
+  model_id: string | null;
+  notes: string[];
 }
