@@ -353,6 +353,14 @@ async function handle(method: Method, a: any): Promise<unknown> { // eslint-disa
       fs.writeFileSync(r.filePath, content, 'utf8');
       return { path: r.filePath, rows: c.pilot.exportRows().length };
     }
+    case 'verdict.export': {
+      const rep = c.verdict.report();
+      const def = `POLY-veredicto-${rep.data_mode}-${rep.generated_at_utc.slice(0, 10)}.${a.format}`;
+      const r = await dialog.showSaveDialog(win!, { title: 'Exportar veredicto', defaultPath: path.join(app.getPath('documents'), def), filters: [{ name: a.format === 'md' ? 'Texto (Markdown)' : 'JSON', extensions: [a.format] }] });
+      if (r.canceled || !r.filePath) return null;
+      fs.writeFileSync(r.filePath, a.format === 'json' ? JSON.stringify(rep, null, 2) : c.verdict.markdown(), 'utf8');
+      return { path: r.filePath };
+    }
     case 'lab.export': {
       const run = c.lab.getRun(a.id);
       if (!run) throw new Error('Análisis no encontrado.');

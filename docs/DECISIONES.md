@@ -262,3 +262,9 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - Prueba de actualización con una base REAL creada por 0.10.0 (`tests/fixtures/db-app-0.10.0.sqlite`, esquema v7) además de 0.1.0 y 0.7.0.
 - Guía de usuario: `docs/GUIA_USUARIO.md`.
 - Prueba larga: aquí sólo se puede acelerar (app real en modo demostración bajo xvfb, midiendo memoria); los 14 días seguidos son en el PC del usuario.
+
+## D44 · Veredicto y versión «candidata a 1.0.0» (2026-12-15, 0.17.0, contrato 1.18.0)
+- Fase 7. Pantalla «Veredicto»: junta Laboratorio, marcador en vivo y torneo; comprueba las 7 condiciones de la guía (2000 ventanas en vivo, 300 compras del mejor piloto, calibración medida, comparación con Polymarket con margen, Laboratorio y vivo en la misma dirección, 14 días sin errores graves, pruebas y documentación) y da una recomendación aplicable con un botón: «Pronóstico 5 min» si un piloto C/D/E está en verde y el veredicto en vivo es verde; si no, piloto en observación (apagado; todo lo demás sigue midiendo). Nunca recomienda dinero real.
+- Errores graves: cada `log('error')` del núcleo suma al contador del día (`settings.errors_by_day`, 60 días). Un día cuenta como estable si tiene filas en vivo y ≤ 5 errores.
+- Numeración: las condiciones de la 1.0.0 se miden en días de uso real; no se pueden cumplir en el entorno de desarrollo. Esta versión es la 0.17.0 («candidata»): cuando la pantalla Veredicto marque las 7 condiciones, el mismo programa se publica como 1.0.0 sin cambios de código (sólo el número), como dice la guía.
+- Informe exportable en Markdown o JSON.

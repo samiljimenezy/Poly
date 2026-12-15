@@ -72,6 +72,11 @@ const dec = Math.max(15, Math.min(280, Math.floor(left) - 4));
 await secInput.fill(String(dec));
 await secInput.press('Enter');
 await win.waitForTimeout(600);
+// 0.11.0: por defecto «sólo con ventaja»; para probar que opera se elige «Comprar siempre».
+ok('Piloto: estrategia por defecto «sólo con ventaja» (con «Pronóstico 5 min» disponible)', (await win.locator('[data-testid="pilot-strategy"] .seg button.on').first().innerText()).includes('ventaja') && await win.isVisible('[data-testid="pilot-strategy"] .seg button:has-text("Pronóstico 5 min")'));
+await win.click('[data-testid="pilot-strategy"] .seg button:has-text("Comprar siempre")');
+await win.waitForSelector('text=Si nadie vende el lado elegido');
+await win.waitForTimeout(400);
 await win.click('button:has-text("PILOTO APAGADO")');
 await win.waitForSelector('button:has-text("PILOTO ENCENDIDO")');
 ok('Piloto encendido con cuenta atrás a la decisión y al cierre', (await win.isVisible('text=Próxima decisión')) && (await win.isVisible('text=Cierre de la ventana')));
@@ -250,6 +255,39 @@ if (oldSetup && curSetup && fs.existsSync(oldSetup) && fs.existsSync(curSetup)) 
   ok('Actualizar desde archivo: búsqueda automática encuentra instaladores', (await win.locator('td:has-text("POLY-Setup-")').count()) >= 1);
   await shot('12-actualizar-buscar');
 }
+
+// Fase 3–5: pronóstico, marcador y torneo en Up/Down
+await nav('Up/Down');
+await win.waitForSelector('[data-testid="forecast"]');
+await win.waitForSelector('[data-testid="forecast"] :text("POLY predice")', { timeout: 90000 });
+const fcTxt = await win.locator('[data-testid="forecast"]').innerText();
+ok('Pronóstico 5 min: POLY frente a Polymarket con diferencia y precio esperado', /POLY predice/.test(fcTxt) && /Polymarket dice/.test(fcTxt) && /Precio esperado al cierre/.test(fcTxt), fcTxt.replace(/\s+/g, ' ').slice(0, 220));
+ok('Marcador POLY contra Polymarket visible', await win.isVisible('[data-testid="scorecard"]'));
+ok('Torneo de pilotos A–E visible', (await win.locator('[data-testid="tournament"] tbody tr').count()) >= 5);
+await win.locator('[data-testid="forecast"]').scrollIntoViewIfNeeded();
+await win.locator('[data-testid="forecast"]').screenshot({ path: path.join(shots, '20-pronostico.png') });
+await win.locator('[data-testid="tournament"]').scrollIntoViewIfNeeded();
+await win.locator('[data-testid="tournament"]').screenshot({ path: path.join(shots, '21-torneo.png') });
+
+// Fase 1–2 y 4: Laboratorio con historia simulada, recolector y modelos avanzados
+await nav('Laboratorio');
+await win.waitForSelector('h1:has-text("Laboratorio")');
+ok('Recolector en vivo con salud por fuente', (await win.locator('[data-testid="collector"] tbody tr').count()) >= 8);
+ok('Modelos avanzados: tarjeta con estado del complemento', await win.isVisible('[data-testid="pretrained"]'));
+await win.click('button:has-text("14")');
+await win.click('[data-testid="lab-start"]');
+await win.waitForSelector('[data-testid="lab-verdict"]', { timeout: 240000 });
+const labRows = await win.locator('[data-testid="lab-table"] tbody tr').count();
+ok('Laboratorio: descarga simulada, prueba hacia delante y veredicto', labRows === 6, `${labRows} momentos; ${(await win.locator('[data-testid="lab-verdict"]').innerText()).replace(/\s+/g, ' ').slice(0, 160)}`);
+await win.evaluate(() => document.querySelector('.main')?.scrollTo(0, 0));
+await shot('22-laboratorio');
+
+// Fase 7: Veredicto
+await nav('Veredicto');
+await win.waitForSelector('[data-testid="verdict"]');
+const vTxt = await win.locator('[data-testid="verdict"]').innerText();
+ok('Veredicto: condiciones de la 1.0.0 y recomendación', /Aún no hay veredicto/.test(vTxt) && /2000 ventanas/.test(vTxt) && /Recomendación/.test(vTxt));
+await shot('23-veredicto');
 
 // Resumen con datos
 await nav('Resumen');

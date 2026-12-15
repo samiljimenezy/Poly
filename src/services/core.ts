@@ -33,6 +33,7 @@ import { SignalRecorder } from './recorder';
 import { ForecastService } from './forecast';
 import { PretrainedService } from './pretrained';
 import { TournamentService } from './tournament';
+import { countError, VerdictService } from './verdict';
 import type { ExternalModelClient } from '../connectors/externalModel';
 
 export interface CoreOptions {
@@ -65,7 +66,7 @@ export function createCore(o: CoreOptions) {
     provider: o.provider,
     appVersion: o.appVersion,
     now: o.now ?? (() => new Date()),
-    log: o.log ?? (() => {}),
+    log: (level, msg) => { o.log?.(level, msg); if (level === 'error') countError(ctx); },
     newId: () => crypto.randomUUID(),
   };
   const markets = new MarketService(ctx);
@@ -87,6 +88,7 @@ export function createCore(o: CoreOptions) {
   const pretrained = new PretrainedService(ctx, o.externalModel ?? null, recorder, lab, o.externalFolder ?? null);
   forecast.pretrained = pretrained;
   const tournament = new TournamentService(ctx, recorder, forecast, pretrained, () => pilot.config().asset);
+  const verdict = new VerdictService(ctx, lab, forecast, tournament, recorder, pilot);
   pilot.forecast = async (asset) => {
     const f = await forecast.now(asset);
     if (!f.ok) return null;
@@ -197,6 +199,8 @@ export function createCore(o: CoreOptions) {
     'forecast.now': (a) => forecast.now(a.asset),
     'forecast.score': () => forecast.score(),
     'forecast.retrain': async () => { await forecast.retrain(new Date(ctx.provider.nowSec() * 1000).toISOString().slice(0, 10)); return forecast.score(); },
+    'verdict.report': () => verdict.report(),
+    'verdict.apply': () => verdict.apply(),
     'tournament.status': () => tournament.status(),
     'tournament.setConfig': (a) => tournament.setConfig(a),
     'pretrained.status': () => pretrained.status(),
@@ -253,7 +257,7 @@ export function createCore(o: CoreOptions) {
   };
 
   return {
-    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, recorder, forecast, pretrained, tournament, paper, data, updates, status, handlers,
+    ctx, markets, journal, backtest, updown, forward, pilot, live, lab, recorder, forecast, pretrained, tournament, verdict, paper, data, updates, status, handlers,
     /** Un paso del programador: marcador/medición y piloto de prueba en paralelo (cada uno con su propio cerrojo). */
     async tick() {
       forecast.tick();

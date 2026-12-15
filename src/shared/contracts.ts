@@ -6,7 +6,7 @@
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.17.0';
+export const CONTRACT_VERSION = '1.18.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -745,4 +745,23 @@ export interface TournamentStatus {
   arb: { events: number; total_seconds: number; last: ArbEvent | null };
   needed_days: number;
   needed_trades: number;
+}
+
+// ─────────────────────────── Veredicto (1.18.0) ───────────────────────────
+
+export interface VerdictCriterion { key: string; label: string; ok: boolean; detail: string; /** 0–1 */ progress: number }
+export interface VerdictReport {
+  data_mode: 'simulado' | 'real';
+  generated_at_utc: IsoUtc;
+  app_version: string;
+  /** `pendiente` mientras no se cumplan las condiciones de la 1.0.0. */
+  state: 'pendiente' | 'verde' | 'rojo' | 'gris';
+  headline: string;
+  text: string;
+  criteria: VerdictCriterion[];
+  live: { n: number; poly_accuracy: number; market_accuracy: number; poly_brier: number; market_brier: number; gain_z: number; verdict: string };
+  lab: { verdict: string; text: string; days: number; created_at_utc: string } | null;
+  best_pilot: { id: string; name: string; light: string; roi: number | null; roi_ci: number | null; resolved: number; pnl: string } | null;
+  recommendation: { action: 'pronostico' | 'observacion' | 'esperar'; text: string };
+  error_days: { day: string; errors: number }[];
 }

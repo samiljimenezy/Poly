@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.17.0
+# Contratos de datos — versión 1.18.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.17.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.18.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -296,3 +296,7 @@ JSON del historial: `{ format: 'poly-pilot-history', version: 1, app_version, so
 - `TournamentStatus { data_mode, enabled, asset, started_at_utc, days_running, pilots: TournamentPilot[], recent: TournamentTrade[], arb, needed_days, needed_trades }`.
 - `TournamentPilot { id: A–E, name, rule, start_balance, balance, pnl, open_stake, trades, resolved, wins, roi, roi_ci, max_drawdown_pct, light: gris|rojo|verde, light_text, curve }` (importes en string decimal).
 - Tablas v10: `tournament_trades` (UNIQUE data_mode, pilot, slug) y `arb_events`.
+
+## Veredicto (1.18.0)
+- `VerdictReport { data_mode, generated_at_utc, app_version, state: pendiente|verde|rojo|gris, headline, text, criteria: VerdictCriterion[], live, lab, best_pilot, recommendation: { action: pronostico|observacion|esperar, text }, error_days }`.
+- `VerdictCriterion { key, label, ok, detail, progress (0–1) }`.

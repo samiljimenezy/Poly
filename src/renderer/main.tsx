@@ -14,14 +14,16 @@ import { Backtest } from './screens/Backtest';
 import { Measure } from './screens/Measure';
 import { Settings } from './screens/Settings';
 import { Lab } from './screens/Lab';
+import { Verdict } from './screens/Verdict';
 
-export type Screen = 'updown' | 'lab' | 'overview' | 'markets' | 'detail' | 'analyzer' | 'journal' | 'backtest' | 'measure' | 'settings';
+export type Screen = 'updown' | 'lab' | 'verdict' | 'overview' | 'markets' | 'detail' | 'analyzer' | 'journal' | 'backtest' | 'measure' | 'settings';
 export interface Route { screen: Screen; marketId?: string; tokenId?: string; q?: string }
 export type Nav = (r: Route) => void;
 
 const NAV: [Screen, string, string][] = [
   ['updown', 'Up/Down', 'updown'],
   ['lab', 'Laboratorio', 'lab'],
+  ['verdict', 'Veredicto', 'check'],
   ['overview', 'Resumen', 'home'],
   ['markets', 'Mercados', 'markets'],
   ['detail', 'Detalle', 'detail'],
@@ -119,6 +121,7 @@ function App() {
         <div class="page">
           {route.screen === 'updown' && <UpDown nav={nav} />}
           {route.screen === 'lab' && <Lab />}
+          {route.screen === 'verdict' && <Verdict />}
           {route.screen === 'overview' && <Overview nav={nav} />}
           {route.screen === 'markets' && <Markets nav={nav} initialQ={route.q} />}
           {route.screen === 'detail' && <Detail nav={nav} marketId={route.marketId} />}

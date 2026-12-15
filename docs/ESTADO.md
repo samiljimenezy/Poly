@@ -1,6 +1,26 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.16.0 (esquema SQLite v10, contrato 1.17.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.17.0 «candidata a 1.0.0» (esquema SQLite v10, contrato 1.18.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.17.0 — Fase 7 «Veredicto» · candidata a 1.0.0 (D44)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Pantalla «Veredicto»: 7 condiciones de la 1.0.0 con progreso, datos en vivo, Laboratorio, mejor piloto, recomendación aplicable, informe exportable | ✅ | `tests/verdict.test.ts`, E2E |
+| Conteo de errores graves por día | ✅ | `tests/verdict.test.ts` |
+| Condiciones de la 1.0.0 | ⏳ sólo se cumplen con semanas de POLY abierto en el PC del usuario; la pantalla lo mide sola | — |
+
+### Guía hasta la 1.0.0: dónde quedó cada fase
+
+| Fase | Versión | Código | Condición para avanzar |
+|---|---|---|---|
+| 1 Laboratorio | 0.11.0 | ✅ | ⏳ correr el Laboratorio con historia real en el PC del usuario |
+| 2 Recolector | 0.12.0 | ✅ | ⏳ 7 días y > 1500 ventanas oficiales |
+| 3 Pronóstico 5 min | 0.13.0 | ✅ | ⏳ 7 días en vivo y 1000 casos comparados |
+| 4 Preentrenados | 0.14.0 | ✅ (modelo real sin probar aquí) | ⏳ instalar el complemento y ≥ 300 filas con su opinión |
+| 5 Torneo | 0.15.0 | ✅ | ⏳ 14 días de torneo |
+| 6 Calidad | 0.16.0 | ✅ | ⏳ 14 días seguidos sin errores graves |
+| 7 Veredicto | 0.17.0 | ✅ | ⏳ las 7 condiciones en verde ⇒ publicar como 1.0.0 |
 
 ## Novedades 0.16.0 — Fase 6 «Calidad» (D43)
 
