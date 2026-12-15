@@ -1,6 +1,15 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.9.0 (esquema SQLite v6, contrato 1.10.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.9.1 (esquema SQLite v7, contrato 1.11.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.9.1 — el piloto ejecuta siempre su decisión (D35)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Si el % da < 1 USDC y hay saldo, usa 1 USDC (caso real 10 % de 9,60) | ✅ | `tests/pilot.test.ts` |
+| Nadie vende ⇒ compra a precio supuesto pesimista (≥ 0,99), marcada «precio supuesto»; opción «Esperar a un vendedor real» | ✅ | `tests/pilot.test.ts` |
+| Migración v7 (`fill_mode`) | ✅ | `tests/storage.test.ts` (0.7.0 → v7) + base real del usuario v6 → v7 |
+| Pruebas | ✅ | `npm test` 164/164, typecheck, E2E 37/37, actualización 0.1.0 → v7 y 0.7.0 → v7 |
 
 ## Novedades 0.9.0 — mercado en vivo como en Polymarket (D34)
 
@@ -218,8 +227,10 @@ Carpeta: `releases/<versión>/` dentro del proyecto. Instalación por usuario; r
 | 0.8.1 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `aafaf346f4122277cf9f63a9133bc7a669ea535d8cef489b47f3aeae8a76dc6d` | 250,9 MB |
 | 0.8.2 | `releases/0.8.2/POLY-Setup-0.8.2.exe` | `a7cf9781083ac06aa028aa42a22e1fcf13ee0b374ead72caadab95dc7f7397fc` | 121,6 MB |
 | 0.8.2 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `1a5c4973c0eb66e49b693fb59c6f54ff036369df67865c57b93258f50dcbb64b` | 250,9 MB |
-| **0.9.0** | `releases/0.9.0/POLY-Setup-0.9.0.exe` | `7da5f756aa98478bc75b429acb42fb773cc9c9d4468cc6907e1b469f2080738c` | 121,6 MB |
-| **0.9.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `1ef29aab99423d565625830af7e06df3dca03c2bcfdff21e680cf71e77be5b5c` | 250,9 MB |
+| 0.9.0 | `releases/0.9.0/POLY-Setup-0.9.0.exe` | `7da5f756aa98478bc75b429acb42fb773cc9c9d4468cc6907e1b469f2080738c` | 121,6 MB |
+| 0.9.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `1ef29aab99423d565625830af7e06df3dca03c2bcfdff21e680cf71e77be5b5c` | 250,9 MB |
+| **0.9.1** | `releases/0.9.1/POLY-Setup-0.9.1.exe` | `70fdbc56bb29a2a1459586a1bddcf46827e88e27586dffe42684460b106bc066` | 121,6 MB |
+| **0.9.1** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `593ae9d7e0c6e5c277ab004f553be233c748d5b6260cb5f5e494a2db6ff0738f` | 250,9 MB |
 
 - No se entrega paquete portable: `POLY.exe` necesita las DLL y `resources\app.asar` de su carpeta de instalación; no es un archivo único.
 - Los Setup no incluyen datos personales, bases de datos ni secretos (contenido: `app.asar` con `app/` compilado y `package.json`).

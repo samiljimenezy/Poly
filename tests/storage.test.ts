@@ -4,7 +4,7 @@ import path from 'node:path';
 import Decimal from 'decimal.js';
 import { describe, expect, it } from 'vitest';
 import { Db, MigrationError } from '../src/storage/db';
-import { MIGRATIONS } from '../src/storage/migrations';
+import { LATEST_SCHEMA_VERSION, MIGRATIONS } from '../src/storage/migrations';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'poly-db-'));
 
@@ -104,9 +104,9 @@ describe('actualización real 0.7.0 (esquema v5) → 0.8.0 (v6)', () => {
     v5.raw.close();
 
     const db = await Db.open({ filePath: file, migrations: MIGRATIONS, appVersion: '0.8.0' });
-    expect(db.schemaVersion()).toBe(6);
+    expect(db.schemaVersion()).toBe(LATEST_SCHEMA_VERSION);
     expect(db.migratedFrom).toBe(5);
-    expect(path.basename(db.lastBackupPath!)).toMatch(/antes-de-migrar-v5-a-v6/);
+    expect(path.basename(db.lastBackupPath!)).toMatch(new RegExp(`antes-de-migrar-v5-a-v${LATEST_SCHEMA_VERSION}`));
     const after = Object.fromEntries(tables.map((t) => [t, Number(db.get<{ n: number }>(`SELECT COUNT(*) n FROM ${t}`)!.n)]));
     expect(after).toEqual(before);
     expect(db.get<{ balance: string }>('SELECT balance FROM paper_accounts')!.balance).toBe(balance);

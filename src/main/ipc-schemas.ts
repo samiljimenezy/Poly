@@ -131,6 +131,7 @@ export const schemas = {
     asset: z.enum(['btc', 'eth', 'sol']).optional(),
     percent: z.number().int().min(1).max(100).optional(),
     decision_seconds: z.number().int().min(15).max(280).optional(),
+    no_seller: z.enum(['assume', 'wait']).optional(),
   }).strict(),
   'pilot.history': z.object({ limit: z.number().int().min(1).max(1000).optional() }).optional(),
   'pilot.tick': z.undefined().optional(),

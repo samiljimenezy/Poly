@@ -16,7 +16,7 @@ import { CRYPTO_FEE_RATE_DOCS } from './updown';
 
 type Raw = Record<string, unknown>;
 export const DEFAULT_PAPER_BALANCE = '1000';
-type OpenOpts = { origin?: 'manual' | 'poly-auto'; prediction_id?: string; p_up?: number; label?: string };
+type OpenOpts = { origin?: 'manual' | 'poly-auto'; prediction_id?: string; p_up?: number; label?: string; note?: string };
 
 /** Cada cuánto se vuelve a consultar una ventana ya cerrada que sigue sin resolución publicada. */
 export function recheckEverySec(secondsSinceEnd: number): number {
@@ -190,7 +190,7 @@ export class PaperService {
     if (cost.gt(a.balance)) throw new ValidationError(`Saldo ficticio insuficiente: necesitas ${cost.toFixed(2)} USDC y tienes ${new Decimal(a.balance).toFixed(2)}.`);
     const id = this.ctx.newId();
     const nb = new Decimal(a.balance).minus(cost);
-    const note = fill.filled_fully ? '' : `Profundidad insuficiente: se ejecutaron ${fill.stake_filled.toFixed(2)} de ${stake.toFixed(2)} USDC.`;
+    const note = opts.note ?? (fill.filled_fully ? '' : `Profundidad insuficiente: se ejecutaron ${fill.stake_filled.toFixed(2)} de ${stake.toFixed(2)} USDC.`);
     const origin = opts.origin ?? 'manual';
     this.ctx.db.raw.run(
       `INSERT INTO paper_positions(id, source, origin, prediction_id, slug, asset, interval, market_id, side, token_id, window_start_utc, window_end_utc, opened_at_utc,

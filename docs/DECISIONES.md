@@ -195,3 +195,9 @@ Registro de decisiones de la V1 con su motivo. Formato: decisión → por qué �
 - El nuevo canal PolyBolt exige credenciales de la API creadas con la billetera: no se usa (D2). Si Polymarket retira RTDS, el precio pasará a ser de Binance, marcado.
 - Libro y «lo que dice Polymarket»: `POST /books` cada segundo (caché 0,8 s); probabilidad de Up = punto medio del libro de Up (si falta, precio indicativo de Gamma).
 
+## D35 · El piloto de prueba ejecuta siempre su decisión (2026-12-15, 0.9.1, contrato 1.11.0, esquema v7)
+- Historial real del usuario (0.9.0): tras una pérdida el saldo quedó en 9,60 USDC y 10 % = 0,96 < 1 USDC ⇒ todas las ventanas siguientes «sin compra»; y cuando el resultado ya estaba casi decidido (P ≈ 99 %), nadie vendía el lado elegido ⇒ «sin compra». El usuario pide que el piloto de prueba ejecute siempre la decisión para poder hacer pruebas.
+- Mínimo: si saldo × % < 1 USDC pero el saldo alcanza, se usa 1 USDC (y se dice). Con saldo < 1 USDC no compra (motivo: añadir fondos).
+- Nadie vende (opción `no_seller`, por defecto `assume`): compra en el momento programado a un **precio supuesto pesimista** — 0,99, o la mejor compra + 0,001 si ya está en 0,99 (máx. 0,999) —, con comisión, y la marca `fill_mode = 'supuesto'`. Es el peor precio razonable: el resultado no sale mejor de lo que sería posible. El historial, los detalles, el contador del panel y la exportación lo distinguen; en Polymarket real esa compra no habría sido posible en ese momento. Con `wait` se mantiene el comportamiento de 0.8.2 (reintentar hasta 10 s antes del cierre y, sin vendedor, no comprar).
+- Migración v7: `pilot_decisions.fill_mode` (`libro`|`parcial`|`supuesto`); las compras anteriores se marcan `libro` o `parcial`. Probado con la base real del usuario (v6 → v7: 4 compras marcadas, 37 intentos intactos, configuración conservada).
+

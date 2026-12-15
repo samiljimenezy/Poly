@@ -361,6 +361,14 @@ CREATE INDEX idx_pilot_time ON pilot_decisions(source, window_start_utc);
 CREATE INDEX idx_pilot_status ON pilot_decisions(status, window_end_utc);
 `,
   },
+  {
+    version: 7,
+    name: 'piloto_tipo_de_compra',
+    sql: `
+ALTER TABLE pilot_decisions ADD COLUMN fill_mode TEXT CHECK (fill_mode IS NULL OR fill_mode IN ('libro','parcial','supuesto'));
+UPDATE pilot_decisions SET fill_mode = CASE WHEN reason LIKE '%Compra parcial%' THEN 'parcial' ELSE 'libro' END WHERE position_id IS NOT NULL;
+`,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]!.version;

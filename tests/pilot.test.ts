@@ -203,20 +203,30 @@ describe('piloto de prueba: decisiones', () => {
 });
 
 describe('piloto de prueba: intentos sin compra (con su motivo)', () => {
-  it('importe menor que el mínimo', async () => {
+  it('si el % da menos de 1 USDC pero hay saldo, usa el mínimo de 1 USDC (caso real: 10 % de 9,60)', async () => {
     const s = await setup();
-    s.core.paper.reset('10');
-    s.core.pilot.setConfig({ enabled: true, percent: 5 }); // 0,50 USDC
+    s.core.paper.reset('9.60');
+    s.core.pilot.setConfig({ enabled: true, percent: 10 });
     await s.at(60);
-    expect(s.rows()[0]!).toMatchObject({ status: 'sin_compra', side: 'Up', requested_amount: '0.50', used_amount: null, position_id: null });
-    expect(s.rows()[0]!.reason).toMatch(/5 % de 10,00 USDC = 0,50 USDC.*mínimo de 1,00 USDC/);
-    expect(s.core.paper.positions({ limit: 10 })).toHaveLength(0);
+    const r = s.rows()[0]!;
+    expect(r).toMatchObject({ status: 'abierta', requested_amount: '1.00', fill_mode: 'libro' });
+    expect(new Decimal(r.used_amount!).lte('1.00')).toBe(true);
+    expect(r.reason).toMatch(/el 10 % de 9,60 USDC eran 0,96 USDC; se usa el mínimo de 1,00 USDC/);
   });
 
-  it('nadie vende el lado elegido: reintenta cada paso y compra en cuanto aparece un vendedor', async () => {
+  it('con menos de 1 USDC de saldo no compra y dice por qué', async () => {
+    const s = await setup();
+    s.core.paper.reset('0.80');
+    s.core.pilot.setConfig({ enabled: true, percent: 100 });
+    await s.at(60);
+    expect(s.rows()[0]!).toMatchObject({ status: 'sin_compra', position_id: null });
+    expect(s.rows()[0]!.reason).toMatch(/saldo disponible \(0,80 USDC\) es menor que el mínimo/);
+  });
+
+  it('modo «esperar vendedor»: reintenta cada paso y compra en cuanto aparece un vendedor', async () => {
     const s = await setup();
     s.provider.upAsks = [];
-    s.core.pilot.setConfig({ enabled: true });
+    s.core.pilot.setConfig({ enabled: true, no_seller: 'wait' });
     await s.at(60);
     await s.at(55);
     expect(s.rows()).toHaveLength(0); // no se rinde: sigue esperando vendedor
@@ -231,10 +241,10 @@ describe('piloto de prueba: intentos sin compra (con su motivo)', () => {
     expect(r.reason).toMatch(/Compró al intento 3 \(a 50 s del cierre\): antes nadie vendía Up/);
   });
 
-  it('si nadie vende en toda la ventana, lo registra al final con el motivo', async () => {
+  it('modo «esperar vendedor»: si nadie vende en toda la ventana, lo registra al final con el motivo', async () => {
     const s = await setup();
     s.provider.upAsks = [];
-    s.core.pilot.setConfig({ enabled: true });
+    s.core.pilot.setConfig({ enabled: true, no_seller: 'wait' });
     for (let x = 60; x >= 10; x -= 5) await s.at(x);
     const r = s.rows()[0]!;
     expect(r.status).toBe('sin_compra');
@@ -422,6 +432,43 @@ describe('piloto de prueba: persistencia y exportación', () => {
   });
 });
 
+describe('piloto de prueba: ejecutar siempre la decisión (0.9.1)', () => {
+  it('por defecto, si nadie vende, compra en el momento programado a precio supuesto pesimista y lo marca', async () => {
+    const s = await setup();
+    s.core.paper.reset('10');
+    s.provider.upAsks = [];
+    s.provider.upBids = [{ price: '0.99', size: '500' }]; // 99 compradores a 0,99 y ningún vendedor (caso real)
+    s.core.pilot.setConfig({ enabled: true, percent: 50 });
+    expect(s.core.pilot.config().no_seller).toBe('assume');
+    await s.at(60);
+    const r = s.rows()[0]!;
+    expect(r).toMatchObject({ status: 'abierta', fill_mode: 'supuesto', side: 'Up', seconds_before_close: 60 });
+    expect(Number(r.avg_price)).toBeCloseTo(0.991, 6); // un tick por encima de la mejor compra: nunca más barato
+    expect(new Decimal(r.used_amount!).lte('5.00')).toBe(true);
+    expect(r.reason).toMatch(/PRECIO SUPUESTO: nadie vendía Up.*peor precio razonable \(0,991\).*no se habría podido comprar/);
+    expect(s.core.paper.positions({ limit: 1 })[0]!.note).toMatch(/Precio supuesto 0.991/);
+    expect(s.core.pilot.status().counts).toMatchObject({ bought: 1, assumed: 1 });
+    // Sin compradores tampoco: 0,99
+    s.provider.downAsks = []; s.provider.downBids = []; s.provider.price = () => 99.5;
+    await s.at(60, 1);
+    expect(Number(s.rows()[0]!.avg_price)).toBeCloseTo(0.99, 6);
+    // Se liquida igual que cualquier compra (gana 1 USDC por participación si acierta)
+    s.provider.winner = 'Up';
+    await s.at(-40);
+    const done = s.rows().find((x) => x.slug === r.slug)!;
+    expect(done.status).toBe('ganada');
+    expect(done.pnl).toBe(new Decimal(r.shares!).minus(r.used_amount!).toDecimalPlaces(6).toFixed());
+  });
+
+  it('la opción se valida y se exporta la columna fill_mode', async () => {
+    const s = await setup();
+    expect(schemas['pilot.setConfig'].safeParse({ no_seller: 'inventar' }).success).toBe(false);
+    s.core.pilot.setConfig({ enabled: true });
+    await s.at(60);
+    expect(s.core.pilot.exportCsv().split('\r\n')[0]!.split(',')).toContain('fill_mode');
+  });
+});
+
 describe('piloto de prueba: ajuste 0.8.2', () => {
   it('el valor por defecto es 180 s; quien tenía el antiguo (60 s) pasa a 180 con aviso; otro valor no se toca', async () => {
     const T = 1797163200;
@@ -442,7 +489,7 @@ describe('piloto de prueba: ajuste 0.8.2', () => {
 
   it('el panel tiene contadores de compras, ganadas, perdidas y sin compra', async () => {
     const s = await setup();
-    s.core.pilot.setConfig({ enabled: true });
+    s.core.pilot.setConfig({ enabled: true, no_seller: 'wait' });
     await s.at(60);
     s.provider.downAsks = []; s.provider.upAsks = [];
     for (let x = 60; x >= 10; x -= 5) await s.at(x, 1);

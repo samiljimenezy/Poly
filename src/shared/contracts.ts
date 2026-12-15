@@ -1,12 +1,12 @@
 /**
- * Contratos de datos compartidos — versión 1.10.0 (ver docs/CONTRATOS.md).
+ * Contratos de datos compartidos — versión 1.11.0 (ver docs/CONTRATOS.md).
  * Reglas:
  *  - Fechas: ISO 8601 en UTC con sufijo Z (`*_utc`).
  *  - Importes y precios finales: string decimal (nunca float binario). Moneda: USDC.
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.10.0';
+export const CONTRACT_VERSION = '1.11.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -301,6 +301,11 @@ export interface PilotConfig {
   percent: number;
   /** Segundos antes del cierre en que se decide y se compra (PILOT_MIN_SECONDS–PILOT_MAX_SECONDS). */
   decision_seconds: number;
+  /**
+   * Si nadie vende el lado elegido: `assume` = comprar igualmente a un precio supuesto pesimista (≥ 0,99), marcado;
+   * `wait` = reintentar hasta 10 s antes del cierre y, si no aparece vendedor, no comprar.
+   */
+  no_seller: 'assume' | 'wait';
   /** Inicio (UTC) de la primera ventana en la que rige esta configuración. */
   effective_from_utc: IsoUtc;
   updated_at_utc: IsoUtc;
@@ -352,6 +357,8 @@ export interface PilotDecision {
   ptb_source: string | null;
   model_version: string | null;
   position_id: string | null;
+  /** Cómo se llenó la compra: `libro` (ofertas reales), `parcial` (el libro no alcanzaba), `supuesto` (nadie vendía: precio supuesto). */
+  fill_mode: 'libro' | 'parcial' | 'supuesto' | null;
   status: PilotStatusCode;
   /** Explicación en lenguaje sencillo (por qué compró o por qué no). */
   reason: string;

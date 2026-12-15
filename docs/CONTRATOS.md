@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.10.0
+# Contratos de datos — versión 1.11.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.10.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.11.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -227,9 +227,9 @@ En `updown_predictions`, `inputs.paper` es la nota del piloto y se actualiza mie
 
 ## Piloto de prueba Up/Down 5 min (1.9.0, esquema v6)
 
-`PilotConfig` (ajuste `pilot` en `settings`): `{ enabled, asset: 'btc'|'eth'|'sol', percent: entero 1–100, decision_seconds: entero 15–280, effective_from_utc, updated_at_utc }`. Sólo ventanas de 5 minutos. `effective_from_utc` = inicio de la primera ventana cuyo momento de decisión aún no había llegado al guardar el cambio.
+`PilotConfig` (ajuste `pilot` en `settings`): `{ enabled, asset: 'btc'|'eth'|'sol', percent: entero 1–100, decision_seconds: entero 15–280, no_seller: 'assume'|'wait' (1.11.0), effective_from_utc, updated_at_utc }`. Sólo ventanas de 5 minutos. `effective_from_utc` = inicio de la primera ventana cuyo momento de decisión aún no había llegado al guardar el cambio.
 
-`PilotDecision` (tabla `pilot_decisions`, `UNIQUE(source, slug)` ⇒ una decisión por ventana y fuente, también tras reiniciar): fecha y hora UTC programada (`scheduled_decision_utc`) y real (`decided_at_utc`), `seconds_before_close`, moneda, ventana y duración (`window_seconds` = 300), `config` (JSON vigente), `balance_before`, `percent`, `requested_amount` (saldo × %, a la baja al céntimo, comisión incluida), `used_amount` (coste real), `stake_filled`, `fee`, `fee_rate`, `shares`, `avg_price`, `best_ask`, `book_levels` (JSON, hasta 10 asks del lado elegido), `p_up`, `p_down`, `side`, `side_reason`, `analyzer_action` (`up`|`down`|`none` = OPERAR/NO OPERAR por ventaja), `analyzer_reason`, `analyzer_ev`, `market_p_up`, `price_to_beat`, `price_used`, `ptb_source`, `model_version`, `position_id`, `status` (`sin_compra`|`abierta`|`ganada`|`perdida`|`vendida`|`sin_resolucion`), `reason` (texto llano), `error`, `winner` (sólo resolución oficial), `payout`, `pnl`, `resolved_at_utc`, `last_check_utc`, `check_count`, `source`, `data_mode` (`simulado`|`real`). Importes: string decimal; ausente = `null`, nunca 0.
+`PilotDecision` (tabla `pilot_decisions`, `UNIQUE(source, slug)` ⇒ una decisión por ventana y fuente, también tras reiniciar): fecha y hora UTC programada (`scheduled_decision_utc`) y real (`decided_at_utc`), `seconds_before_close`, moneda, ventana y duración (`window_seconds` = 300), `config` (JSON vigente), `balance_before`, `percent`, `requested_amount` (saldo × %, a la baja al céntimo, comisión incluida), `used_amount` (coste real), `stake_filled`, `fee`, `fee_rate`, `shares`, `avg_price`, `best_ask`, `book_levels` (JSON, hasta 10 asks del lado elegido), `p_up`, `p_down`, `side`, `side_reason`, `analyzer_action` (`up`|`down`|`none` = OPERAR/NO OPERAR por ventaja), `analyzer_reason`, `analyzer_ev`, `market_p_up`, `price_to_beat`, `price_used`, `ptb_source`, `model_version`, `position_id`, `fill_mode` (1.11.0, esquema v7: `libro`|`parcial`|`supuesto`), `status` (`sin_compra`|`abierta`|`ganada`|`perdida`|`vendida`|`sin_resolucion`), `reason` (texto llano), `error`, `winner` (sólo resolución oficial), `payout`, `pnl`, `resolved_at_utc`, `last_check_utc`, `check_count`, `source`, `data_mode` (`simulado`|`real`). Importes: string decimal; ausente = `null`, nunca 0.
 
 Estado visible (`display_state`, calculado): `sin_compra`, `esperando_cierre`, `esperando_resultado` (cerrada, < 10 min), `sin_resolucion` (cerrada > 10 min sin resultado oficial; la posición sigue abierta y se vuelve a consultar), `ganada`, `perdida`, `vendida`.
 
@@ -255,6 +255,7 @@ JSON del historial: `{ format: 'poly-pilot-history', version: 1, app_version, so
 | 1.3.0 | 2026-12-13 | Dinero ficticio (cuenta, movimientos, posiciones), auto-operar de POLY con saldo, capital en backtest. |
 | 1.4.0 | 2026-12-13 | Piloto automático: modos `edge`/`direction`, precio máximo, confianza mínima; `fw.activity`, `fw.schedule`. |
 | 1.5.0 | 2026-12-14 | Actualización manual desde archivo: `InstallerCandidate`, `InstallerInfo`, `updates.pickInstaller/scanInstallers/inspect/install`. |
+| 1.11.0 | 2026-12-15 | Piloto: `PilotConfig.no_seller`, `PilotDecision.fill_mode` (esquema v7). |
 | 1.10.0 | 2026-12-15 | Mercado en vivo: `LiveSnapshot`, `LiveTick`, `LiveBookSide`, `live.snapshot`. |
 | 1.9.0 | 2026-12-15 | Piloto de prueba Up/Down 5 min: `PilotConfig`, `PilotDecision` (`pilot_decisions`, esquema v6), `AccountView` (`paper.view`), `pilot.*`. |
 | 1.8.0 | 2026-12-14 | Modo de medición: `measure_runs`, `measure_checks`, `ms.*`, `csv-measure`. |

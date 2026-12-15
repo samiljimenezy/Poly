@@ -175,7 +175,7 @@ function PilotPanel({ st, nowSec, onChange }: { st: Status; nowSec: number; onCh
         <Big label={`Ganancias / pérdidas${acct?.includes_estimate ? ' (con estimación)' : ''}`} value={acct ? signedUsd(acct.total_pnl) : '…'} cls={acct ? tone(acct.total_pnl) : ''}
           sub={acct ? `${acct.total_return === null ? '—' : `${Number(acct.total_return) > 0 ? '+' : ''}${(Number(acct.total_return) * 100).toFixed(2).replace('.', ',')} %`} · cobrado ${signedUsd(acct.realized_pnl)}` : ''} />
         <Big label="En operaciones abiertas" value={acct ? usd(acct.committed) : '…'} sub={acct ? `${acct.open_positions} abierta(s)${acct.estimated_value !== null ? ` · valen ~${usd(acct.estimated_value)}` : ''}` : ''} />
-        <Big label="Compras del piloto" value={`${st.counts.bought}`} sub={`${st.counts.won} ganadas · ${st.counts.lost} perdidas · ${st.counts.no_buy} sin compra`} />
+        <Big label="Compras del piloto" value={`${st.counts.bought}`} sub={`${st.counts.won} ganadas · ${st.counts.lost} perdidas · ${st.counts.no_buy} sin compra${st.counts.assumed ? ` · ${st.counts.assumed} a precio supuesto` : ''}`} />
       </div>
 
       <div class={`mt outcome-card ${state.tone === 'neg' ? 'neg' : state.tone === 'pos' ? 'pos' : ''}`} style={{ gap: 4 }}>
@@ -222,6 +222,16 @@ function PilotPanel({ st, nowSec, onChange }: { st: Status; nowSec: number; onCh
           </div>
         </Field>
       </div>
+      <div class="mt">
+        <Field label="Si nadie vende el lado elegido">
+          <div class="stack" style={{ gap: 6 }}>
+            <Seg value={c.no_seller} options={[['assume', 'Comprar igual (precio supuesto)'], ['wait', 'Esperar a un vendedor real']]} onChange={(v) => save({ no_seller: v })} />
+            <div class="tiny dim">{c.no_seller === 'assume'
+              ? 'Para pruebas: el piloto ejecuta SIEMPRE su decisión. Si nadie vende, simula la compra al peor precio razonable (0,99 o más) y la marca «precio supuesto»: en Polymarket real esa compra no habría sido posible.'
+              : 'Más realista: si nadie vende, lo reintenta cada 5 s hasta 10 s antes del cierre; si no aparece vendedor, no compra.'}</div>
+          </div>
+        </Field>
+      </div>
       <div class="tiny dim mt">
         Configuración vigente desde la ventana <b>{st.applies_from.label}</b>{applied && applied !== st.applies_from.label ? ` (último cambio: desde ${applied})` : ''}.
         {' '}Cada cambio se aplica desde la primera ventana que todavía no llegó a su momento de decisión. El piloto sólo funciona con POLY abierto (puede estar minimizado) y el equipo despierto.
@@ -261,7 +271,7 @@ function stateOf(st: Status, nowSec: number): { title: string; detail: string; t
   if (cur) {
     const [label, t] = STATE_LABEL[cur.display_state];
     const detail = cur.status === 'sin_compra' ? cur.reason
-      : cur.display_state === 'esperando_cierre' ? `Compró ${sideTxt(cur.side)} por ${usd(cur.used_amount)}. Se cobra 1 USDC por participación si acierta, 0 si falla.`
+      : cur.display_state === 'esperando_cierre' ? `Compró ${sideTxt(cur.side)} por ${usd(cur.used_amount)}${cur.fill_mode === 'supuesto' ? ' a precio supuesto (nadie vendía)' : ''}. Se cobra 1 USDC por participación si acierta, 0 si falla.`
       : cur.display_state === 'esperando_resultado' ? 'La ventana cerró: esperando la resolución oficial de Polymarket.'
       : cur.pnl !== null ? `${label}: ${signedUsd(cur.pnl)}` : label;
     return { title: label, tone: t, detail, extra: st.next ? `Siguiente decisión en la ventana ${hm(st.next.window_start_sec)}–${hm(st.next.window_end_sec)} UTC.` : undefined };
@@ -425,7 +435,7 @@ function History() {
                       <td class="nowrap small"><b>{r.asset.toUpperCase()}</b> {winLabel(r)}<div class="tiny dim">{r.window_start_utc.slice(0, 10)}</div></td>
                       <td class="small">{r.p_up === null ? '—' : r.p_up >= 0.5 ? <span class="pos">▲ SUBE {pct1(r.p_up)}</span> : <span class="neg">▼ BAJA {pct1(r.p_down)}</span>}</td>
                       <td class="small">{r.analyzer_action === null ? '—' : r.analyzer_action === 'none' ? <span class="dim">NO OPERAR</span> : `OPERAR ${r.analyzer_action === 'up' ? 'Up' : 'Down'}`}</td>
-                      <td class="small">{r.used_amount ? <>Compró {sideTxt(r.side)} · {usd(r.used_amount)}</> : <span class="warnc" title={r.reason}>Sin compra: {short(r.reason.replace(/^Intento sin compra: /, ''))}</span>}</td>
+                      <td class="small">{r.used_amount ? <>Compró {sideTxt(r.side)} · {usd(r.used_amount)}{r.fill_mode === 'supuesto' && <> <Badge tone="warn">precio supuesto</Badge></>}{r.fill_mode === 'parcial' && <> <Badge>parcial</Badge></>}</> : <span class="warnc" title={r.reason}>Sin compra: {short(r.reason.replace(/^Intento sin compra: /, ''))}</span>}</td>
                       <td class="small"><Badge tone={STATE_LABEL[r.display_state][1]}>{STATE_LABEL[r.display_state][0]}</Badge>{r.winner && <span class="tiny dim"> salió {r.winner}</span>}</td>
                       <td class={`num small ${tone(r.pnl)}`}>{r.pnl === null ? '—' : signedUsd(r.pnl)}</td>
                       <td class="small acc nowrap">{open === r.id ? 'Ocultar' : 'Ver detalles de la decisión'}</td>
@@ -468,6 +478,7 @@ function Details({ r, onRecheck }: { r: PilotRow; onRecheck: () => void }) {
     ['Price to beat · precio usado', `${r.price_to_beat ?? '—'} · ${r.price_used ?? '—'} (${r.ptb_source ?? '—'})`],
     ['Modelo', r.model_version ?? '—'],
     ['Fuente de datos', `${r.source} (${r.data_mode === 'real' ? 'precios reales, dinero ficticio' : 'simulado'})`],
+    ['Tipo de compra', r.fill_mode === 'supuesto' ? 'precio supuesto (nadie vendía; no habría sido posible en real)' : r.fill_mode === 'parcial' ? 'parcial (con las ofertas reales que había)' : r.fill_mode === 'libro' ? 'con ofertas reales del libro' : '—'],
     ['ID de la posición', r.position_id ?? '—'],
     ['Estado', `${STATE_LABEL[r.display_state][0]} (${r.status})`],
     ['Resultado oficial', r.winner ?? (r.status === 'abierta' ? 'aún sin publicar' : '—')],

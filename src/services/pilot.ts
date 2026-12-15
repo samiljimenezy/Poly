@@ -39,6 +39,13 @@ const SETTINGS_KEY = 'pilot';
 const INIT_KEY = 'pilot_v080_init';
 const INIT_082_KEY = 'pilot_v082_init';
 
+/** Precio supuesto cuando nadie vende: el peor razonable (0,99, o un poco por encima de la mejor compra si ya está en 0,99). */
+export function assumedPrice(bestBid: string | null | undefined): Decimal {
+  const b = bestBid ? new Decimal(bestBid) : null;
+  if (b && b.gte('0.99')) return Decimal.min(new Decimal('0.999'), b.plus('0.001'));
+  return new Decimal('0.99');
+}
+
 const pct = (v: number) => `${(v * 100).toFixed(1).replace('.', ',')} %`;
 /** Número con coma decimal (textos para el usuario; los campos numéricos se guardan con punto). */
 const es = (v: Decimal.Value, dp: number) => new Decimal(v).toFixed(dp).replace('.', ',');
@@ -144,7 +151,7 @@ export class PilotService {
   config(): PilotConfig {
     const r = this.ctx.db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', [SETTINGS_KEY]);
     const now = this.ctx.provider.nowSec();
-    const def: PilotConfig = { enabled: false, asset: 'btc', percent: 10, decision_seconds: PILOT_DEFAULT_SECONDS, effective_from_utc: iso(windowStartFor(now, PILOT_INTERVAL)), updated_at_utc: nowIso(this.ctx) };
+    const def: PilotConfig = { enabled: false, asset: 'btc', percent: 10, decision_seconds: PILOT_DEFAULT_SECONDS, no_seller: 'assume', effective_from_utc: iso(windowStartFor(now, PILOT_INTERVAL)), updated_at_utc: nowIso(this.ctx) };
     if (!r) return def;
     try {
       return { ...def, ...(JSON.parse(r.value) as Partial<PilotConfig>) };
@@ -162,12 +169,13 @@ export class PilotService {
   }
 
   /** Guarda la configuración. Moneda, % y momento rigen desde la primera ventana que aún no ha llegado a su decisión. */
-  setConfig(patch: Partial<Pick<PilotConfig, 'enabled' | 'asset' | 'percent' | 'decision_seconds'>>) {
+  setConfig(patch: Partial<Pick<PilotConfig, 'enabled' | 'asset' | 'percent' | 'decision_seconds' | 'no_seller'>>) {
     const cur = this.config();
     const next = { ...cur, ...patch };
     validatePilotConfig(next);
     const now = this.ctx.provider.nowSec();
-    const changed = next.asset !== cur.asset || next.percent !== cur.percent || next.decision_seconds !== cur.decision_seconds || (next.enabled && !cur.enabled);
+    if (next.no_seller !== 'assume' && next.no_seller !== 'wait') throw new ValidationError('Opción «si nadie vende» no válida.');
+    const changed = next.asset !== cur.asset || next.percent !== cur.percent || next.decision_seconds !== cur.decision_seconds || next.no_seller !== cur.no_seller || (next.enabled && !cur.enabled);
     if (changed) next.effective_from_utc = iso(this.firstOpenWindow(next.asset, next.decision_seconds, now));
     next.updated_at_utc = nowIso(this.ctx);
     this.ctx.db.run('INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)', [SETTINGS_KEY, JSON.stringify(next)]);
@@ -265,7 +273,10 @@ export class PilotService {
       : rec.action === (side === 'Up' ? 'up' : 'down') ? ' El análisis de ventaja también decía OPERAR este lado.' : ' El análisis de ventaja prefería el otro lado; el piloto sigue la dirección más probable.';
     const acct = this.paper.account();
     const balance = new Decimal(acct.balance);
-    const budget = pilotBudget(balance, cfg.percent);
+    const pctBudget = pilotBudget(balance, cfg.percent);
+    // Si el % da menos que el mínimo pero hay saldo, se usa el mínimo (como haría Polymarket con la compra más pequeña posible).
+    const raisedToMin = pctBudget.lt(PILOT_MIN_ORDER) && balance.gte(PILOT_MIN_ORDER);
+    const budget = raisedToMin ? PILOT_MIN_ORDER : pctBudget;
     const decided: PilotDecision = {
       ...base,
       decided_at_utc: iso(t),
@@ -294,8 +305,9 @@ export class PilotService {
       this.insert({ ...decided, status: 'sin_compra', reason: `Intento sin compra: ${reason}${triesTxt()}${recNote}`, error });
       return 'sin_compra' as const;
     };
-    /** Sin vendedor (o sin nada comprable): esperar y reintentar en el próximo paso, salvo que ya no quede tiempo. */
-    const waitOrGiveUp = (why: string) => {
+    /** Sin vendedor (o sin nada comprable): con `assume`, compra a precio supuesto; con `wait`, reintenta hasta el cierre. */
+    const waitOrGiveUp = (why: string): 'compra' | 'sin_compra' | null => {
+      if (cfg.no_seller === 'assume') return buy('supuesto', why);
       if (!lastChance && this.ctx.provider.nowSec() + 5 <= hardDeadline) {
         this.waiting.set(slug, { ...w0, reason: why, row: decided });
         return null;
@@ -304,35 +316,47 @@ export class PilotService {
     };
     if (t > end - 5) return noBuy('los datos llegaron cuando la ventana ya estaba cerrando.');
     // El mínimo se aplica al importe decidido (saldo × %), no a lo que queda tras restar la comisión.
-    if (budget.lt(PILOT_MIN_ORDER)) return noBuy(`el importe calculado (${cfg.percent} % de ${usd(balance)} = ${usd(budget)}) es menor que el mínimo de ${usd(PILOT_MIN_ORDER)} por compra. Sube el porcentaje o el capital.`);
-    if (!book?.asks.length) return waitOrGiveUp(`nadie vendía ${side} (el libro no tenía ofertas de venta)`);
-    const { fill, cost } = fitToBudget(book.asks, budget, rate);
-    if (fill.shares.lte(0)) return waitOrGiveUp(`las ofertas de venta de ${side} no alcanzaban para comprar nada`);
-    if (cost.gt(balance)) return noBuy(`saldo insuficiente: hacían falta ${usd(cost)} y había ${usd(balance)}.`);
-    this.waiting.delete(slug);
-    const fee = round5(fill.fee_raw);
-    const partial = !fill.filled_fully;
-    const late = w0.tries > 1 ? ` Compró al intento ${w0.tries} (a ${end - t} s del cierre): antes ${w0.reason}.` : '';
-    const reason = `Compró ${side === 'Up' ? 'SUBE (Up)' : 'BAJA (Down)'}: ${es(fill.shares, 2)} participaciones a ${es(fill.avg_price, 3)} de media, coste ${usd(cost)} (comisión ${es(fee, 4)}) = ${cfg.percent} % de ${usd(balance)}.`
-      + (partial ? ` Compra parcial: el libro sólo tenía ofertas por ${usd(cost)} de los ${usd(budget)} previstos.` : '') + late + recNote;
-    const id = this.ctx.newId();
-    this.ctx.db.tx(() => {
-      const posId = this.paper.openNoTx(e.w, side, e.tokens[side === 'Up' ? 'up' : 'down'], fill.stake_filled, fill, rate.toFixed(), { origin: 'poly-auto', p_up: o.p_up, label: 'Piloto' });
-      this.insertNoTx({
-        ...decided, id, status: 'abierta', reason, error: null, position_id: posId,
-        used_amount: cost.toDecimalPlaces(6).toFixed(), stake_filled: fill.stake_filled.toDecimalPlaces(6).toFixed(), fee: fee.toFixed(),
-        shares: fill.shares.toDecimalPlaces(6).toFixed(), avg_price: fill.avg_price.toDecimalPlaces(6).toFixed(),
+    const budgetTxt = raisedToMin ? `${usd(budget)} (el ${cfg.percent} % de ${usd(balance)} eran ${usd(pctBudget)}; se usa el mínimo de ${usd(PILOT_MIN_ORDER)})` : `${cfg.percent} % de ${usd(balance)}`;
+    /** Registra la compra: con el libro real o, si nadie vendía, a precio supuesto (marcado). */
+    const buy = (mode: 'libro' | 'supuesto', why?: string): 'compra' | 'sin_compra' => {
+      const ap = mode === 'supuesto' ? assumedPrice(book?.bids[0]?.price) : null;
+      const asks = ap ? [{ price: ap.toFixed(), size: '1000000000' }] : book!.asks;
+      const { fill, cost } = fitToBudget(asks, budget, rate);
+      if (fill.shares.lte(0)) return noBuy(`no se pudo calcular ninguna participación con ${usd(budget)}.`);
+      if (cost.gt(balance)) return noBuy(`saldo insuficiente: hacían falta ${usd(cost)} y había ${usd(balance)}.`);
+      this.waiting.delete(slug);
+      const fee = round5(fill.fee_raw);
+      const fillMode = ap ? 'supuesto' : fill.filled_fully ? 'libro' : 'parcial';
+      const late = w0.tries > 1 ? ` Compró al intento ${w0.tries} (a ${end - t} s del cierre): antes ${w0.reason}.` : '';
+      const what = `${side === 'Up' ? 'SUBE (Up)' : 'BAJA (Down)'}: ${es(fill.shares, 2)} participaciones a ${es(fill.avg_price, 3)} de media, coste ${usd(cost)} (comisión ${es(fee, 4)}) = ${budgetTxt}.`;
+      const reason = ap
+        ? `Compró ${what} PRECIO SUPUESTO: ${why}, así que se simula la compra al peor precio razonable (${es(ap, 3)}). En Polymarket real no se habría podido comprar en ese momento.${recNote}`
+        : `Compró ${what}` + (fillMode === 'parcial' ? ` Compra parcial: el libro sólo tenía ofertas por ${usd(cost)} de los ${usd(budget)} previstos.` : '') + late + recNote;
+      const id = this.ctx.newId();
+      this.ctx.db.tx(() => {
+        const posId = this.paper.openNoTx(e.w, side, e.tokens[side === 'Up' ? 'up' : 'down'], fill.stake_filled, fill, rate.toFixed(),
+          { origin: 'poly-auto', p_up: o.p_up, label: 'Piloto', note: ap ? `Precio supuesto ${ap.toFixed()} (nadie vendía).` : undefined });
+        this.insertNoTx({
+          ...decided, id, status: 'abierta', reason, error: null, position_id: posId, fill_mode: fillMode,
+          used_amount: cost.toDecimalPlaces(6).toFixed(), stake_filled: fill.stake_filled.toDecimalPlaces(6).toFixed(), fee: fee.toFixed(),
+          shares: fill.shares.toDecimalPlaces(6).toFixed(), avg_price: fill.avg_price.toDecimalPlaces(6).toFixed(),
+        });
       });
-    });
-    this.ctx.db.saveNow();
-    return 'compra';
+      this.ctx.db.saveNow();
+      return 'compra';
+    };
+    if (budget.lt(PILOT_MIN_ORDER)) return noBuy(`el saldo disponible (${usd(balance)}) es menor que el mínimo de ${usd(PILOT_MIN_ORDER)} por compra. Añade fondos ficticios o fija un capital nuevo.`);
+    if (!book?.asks.length) return waitOrGiveUp(`nadie vendía ${side} (el libro no tenía ofertas de venta)`);
+    const probe = fitToBudget(book.asks, budget, rate);
+    if (probe.fill.shares.lte(0)) return waitOrGiveUp(`las ofertas de venta de ${side} no alcanzaban para comprar nada`);
+    return buy('libro');
   }
 
   private baseRow(cfg: PilotConfig, slug: string, start: number, end: number, scheduled: number, now: number): PilotDecision {
     return {
       id: this.ctx.newId(), source: this.source, data_mode: this.dataMode, asset: cfg.asset, interval: PILOT_INTERVAL, window_seconds: PILOT_WINDOW, slug, market_id: null,
       window_start_utc: iso(start), window_end_utc: iso(end), scheduled_decision_utc: iso(scheduled), decided_at_utc: iso(now), seconds_before_close: end - now,
-      config: JSON.stringify(cfg), balance_before: null, percent: cfg.percent, requested_amount: null, used_amount: null, stake_filled: null, fee: null, fee_rate: null,
+      config: JSON.stringify(cfg), fill_mode: null, balance_before: null, percent: cfg.percent, requested_amount: null, used_amount: null, stake_filled: null, fee: null, fee_rate: null,
       shares: null, avg_price: null, best_ask: null, book_levels: null, p_up: null, p_down: null, side: null, side_reason: '', analyzer_action: null, analyzer_reason: null,
       analyzer_ev: null, market_p_up: null, price_to_beat: null, price_used: null, ptb_source: null, model_version: null, position_id: null, status: 'sin_compra', reason: '',
       error: null, winner: null, payout: null, pnl: null, resolved_at_utc: null, last_check_utc: null, check_count: 0,
@@ -342,7 +366,7 @@ export class PilotService {
   private static COLS: (keyof PilotDecision)[] = ['id', 'source', 'data_mode', 'asset', 'interval', 'window_seconds', 'slug', 'market_id', 'window_start_utc', 'window_end_utc',
     'scheduled_decision_utc', 'decided_at_utc', 'seconds_before_close', 'config', 'balance_before', 'percent', 'requested_amount', 'used_amount', 'stake_filled', 'fee',
     'fee_rate', 'shares', 'avg_price', 'best_ask', 'book_levels', 'p_up', 'p_down', 'side', 'side_reason', 'analyzer_action', 'analyzer_reason', 'analyzer_ev',
-    'market_p_up', 'price_to_beat', 'price_used', 'ptb_source', 'model_version', 'position_id', 'status', 'reason', 'error', 'winner', 'payout', 'pnl',
+    'market_p_up', 'price_to_beat', 'price_used', 'ptb_source', 'model_version', 'position_id', 'fill_mode', 'status', 'reason', 'error', 'winner', 'payout', 'pnl',
     'resolved_at_utc', 'last_check_utc', 'check_count'];
 
   private insertNoTx(r: PilotDecision) {
@@ -430,7 +454,8 @@ export class PilotService {
     const r = this.ctx.db.all<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM pilot_decisions WHERE source = ? AND decided_at_utc >= ? GROUP BY status', [this.source, since]);
     const by = Object.fromEntries(r.map((x) => [x.status, Number(x.n)]));
     const bought = (by.abierta ?? 0) + (by.ganada ?? 0) + (by.perdida ?? 0) + (by.vendida ?? 0) + (by.sin_resolucion ?? 0);
-    return { bought, no_buy: by.sin_compra ?? 0, won: by.ganada ?? 0, lost: by.perdida ?? 0, open: by.abierta ?? 0 };
+    const assumed = Number(this.ctx.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM pilot_decisions WHERE source = ? AND decided_at_utc >= ? AND fill_mode = 'supuesto'", [this.source, since])?.n ?? 0);
+    return { bought, no_buy: by.sin_compra ?? 0, won: by.ganada ?? 0, lost: by.perdida ?? 0, open: by.abierta ?? 0, assumed };
   }
 
   /** Exportación del historial de la fuente activa (simulado y real nunca se mezclan en un archivo). */
