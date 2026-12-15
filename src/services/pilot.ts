@@ -25,6 +25,8 @@ export const PILOT_INTERVAL = '5m' as const;
 export const PILOT_MIN_SECONDS = 15;
 /** Máximo: el price to beat se publica unos segundos después de abrir la ventana; se decide ≥ 20 s tras la apertura. */
 export const PILOT_MAX_SECONDS = 280;
+/** Por defecto se decide a 180 s del cierre (minuto 2:00): a 60 s, con datos reales, sólo había vendedor del lado elegido en el 38 % de las ventanas. */
+export const PILOT_DEFAULT_SECONDS = 180;
 /** Tolerancia tras la hora programada (el programador pasa cada ~5 s y la descarga puede fallar y reintentarse). */
 export const PILOT_GRACE_SECONDS = 20;
 /** No se decide con menos de esto para el cierre. */
@@ -35,6 +37,7 @@ export const PILOT_ASSETS: PilotAsset[] = ['btc', 'eth', 'sol'];
 const ASSET_NAME: Record<PilotAsset, string> = { btc: 'Bitcoin (BTC)', eth: 'Ethereum (ETH)', sol: 'Solana (SOL)' };
 const SETTINGS_KEY = 'pilot';
 const INIT_KEY = 'pilot_v080_init';
+const INIT_082_KEY = 'pilot_v082_init';
 
 const pct = (v: number) => `${(v * 100).toFixed(1).replace('.', ',')} %`;
 /** Número con coma decimal (textos para el usuario; los campos numéricos se guardan con punto). */
@@ -42,6 +45,9 @@ const es = (v: Decimal.Value, dp: number) => new Decimal(v).toFixed(dp).replace(
 const usd = (v: Decimal.Value) => `${es(v, 2)} USDC`;
 const iso = (sec: number) => new Date(sec * 1000).toISOString();
 const hhmm = (sec: number) => iso(sec).slice(11, 16);
+
+interface PilotWaiting { first_try_sec: number; tries: number; reason: string; row: PilotDecision | null }
+const hms = (sec: number) => iso(sec).slice(11, 19);
 
 export type PilotDisplayState = 'sin_compra' | 'esperando_cierre' | 'esperando_resultado' | 'sin_resolucion' | 'ganada' | 'perdida' | 'vendida';
 export interface PilotRow extends PilotDecision { display_state: PilotDisplayState }
@@ -82,8 +88,8 @@ export function fitToBudget(asks: { price: string; size: string }[], budget: Dec
 
 export class PilotService {
   private busy = false;
-  /** Último error transitorio por ventana (se reintenta dentro de la tolerancia antes de registrar «sin compra»). */
-  private retry = new Map<string, string>();
+  /** Ventanas en las que ya empezó a intentar comprar y espera vendedor o datos (se reintenta cada paso hasta el cierre). */
+  private waiting = new Map<string, PilotWaiting>();
   public lastError: { at_utc: string; message: string } | null = null;
 
   constructor(private ctx: ServiceContext, private paper: PaperService, private forward: ForwardTester) {}
@@ -105,10 +111,40 @@ export class PilotService {
     if (saved && fw.auto_trade) this.ctx.log('info', 'piloto 0.8.0: el piloto automático antiguo (multipar) queda apagado; el nuevo piloto de prueba lo sustituye.');
   }
 
+  /**
+   * 0.8.2: quien tenía el valor por defecto antiguo (60 s) pasa a 180 s, porque a 60 s casi nunca había vendedores.
+   * Se guarda un aviso para mostrarlo en pantalla. Un valor elegido distinto de 60 no se toca.
+   */
+  init082() {
+    if (this.ctx.db.get('SELECT 1 FROM settings WHERE key = ?', [INIT_082_KEY])) return;
+    const r = this.ctx.db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', [SETTINGS_KEY]);
+    let notice = '';
+    if (r) {
+      try {
+        const c = JSON.parse(r.value) as PilotConfig;
+        if (c.decision_seconds === 60) {
+          this.setConfig({ decision_seconds: PILOT_DEFAULT_SECONDS });
+          notice = 'Actualización 0.8.2: el momento de decisión pasó de 60 s a 180 s antes del cierre porque a 60 s casi nunca había nadie vendiendo el lado elegido. Puedes volver a 60 s cuando quieras.';
+        }
+      } catch { /* configuración ilegible: se usa la por defecto */ }
+    }
+    this.ctx.db.run('INSERT OR REPLACE INTO settings(key, value) VALUES (?,?)', [INIT_082_KEY, notice || nowIso(this.ctx)]);
+  }
+
+  /** Aviso pendiente de la actualización (vacío si no hay). */
+  notice(): string | null {
+    const r = this.ctx.db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', [INIT_082_KEY]);
+    return r && r.value.startsWith('Actualización') ? r.value : null;
+  }
+
+  dismissNotice() {
+    this.ctx.db.run('UPDATE settings SET value = ? WHERE key = ?', [nowIso(this.ctx), INIT_082_KEY]);
+  }
+
   config(): PilotConfig {
     const r = this.ctx.db.get<{ value: string }>('SELECT value FROM settings WHERE key = ?', [SETTINGS_KEY]);
     const now = this.ctx.provider.nowSec();
-    const def: PilotConfig = { enabled: false, asset: 'btc', percent: 10, decision_seconds: 60, effective_from_utc: iso(windowStartFor(now, PILOT_INTERVAL)), updated_at_utc: nowIso(this.ctx) };
+    const def: PilotConfig = { enabled: false, asset: 'btc', percent: 10, decision_seconds: PILOT_DEFAULT_SECONDS, effective_from_utc: iso(windowStartFor(now, PILOT_INTERVAL)), updated_at_utc: nowIso(this.ctx) };
     if (!r) return def;
     try {
       return { ...def, ...(JSON.parse(r.value) as Partial<PilotConfig>) };
@@ -184,10 +220,21 @@ export class PilotService {
     if (start < Date.parse(cfg.effective_from_utc) / 1000) return null;
     const end = start + PILOT_WINDOW;
     const scheduled = end - cfg.decision_seconds;
-    const deadline = Math.min(scheduled + PILOT_GRACE_SECONDS, end - PILOT_CLOSE_MARGIN);
-    if (now < scheduled || now > deadline) return null;
     const slug = updownSlug(cfg.asset, PILOT_INTERVAL, start);
-    if (this.ctx.db.get('SELECT 1 FROM pilot_decisions WHERE source = ? AND slug = ?', [this.source, slug])) return null;
+    const waiting = this.waiting.get(slug);
+    // Empieza a la hora programada (con tolerancia si POLY estaba ocupado); una vez empezado, sigue
+    // intentando cada paso hasta PILOT_CLOSE_MARGIN s antes del cierre.
+    if (now < scheduled) return null;
+    if (!waiting && now > Math.min(scheduled + PILOT_GRACE_SECONDS, end - PILOT_CLOSE_MARGIN)) return null;
+    if (this.ctx.db.get('SELECT 1 FROM pilot_decisions WHERE source = ? AND slug = ?', [this.source, slug])) {
+      this.waiting.delete(slug);
+      return null;
+    }
+    const hardDeadline = end - PILOT_CLOSE_MARGIN;
+    const w0: PilotWaiting = waiting ?? { first_try_sec: now, tries: 0, reason: '', row: null };
+    w0.tries++;
+    const lastChance = now + 5 > hardDeadline;
+    const triesTxt = () => (w0.tries > 1 ? ` Lo intentó ${w0.tries} veces entre las ${hms(w0.first_try_sec)} y las ${hms(now)} UTC.` : '');
 
     const base = this.baseRow(cfg, slug, start, end, scheduled, now);
     let e: Awaited<ReturnType<ForwardTester['evaluateWindow']>>;
@@ -195,16 +242,14 @@ export class PilotService {
       e = await this.forward.evaluateWindow(slug, cfg.asset, start, now);
     } catch (err) {
       const msg = (err as Error).message;
-      const t = this.ctx.provider.nowSec();
-      if (t + 5 <= deadline) {
-        this.retry.set(slug, msg);
+      if (!lastChance && this.ctx.provider.nowSec() + 5 <= hardDeadline) {
+        this.waiting.set(slug, { ...w0, reason: `falló la consulta de datos (${msg})` });
         return null; // se reintenta en el próximo paso
       }
-      this.retry.delete(slug);
-      this.insert({ ...base, decided_at_utc: nowIso(this.ctx), status: 'sin_compra', reason: `Intento sin compra: no se pudieron obtener los datos de la ventana (${msg}).`, error: msg });
+      this.waiting.delete(slug);
+      this.insert({ ...(w0.row ?? base), decided_at_utc: nowIso(this.ctx), status: 'sin_compra', reason: `Intento sin compra: no se pudieron obtener los datos de la ventana (${msg}).${triesTxt()}`, error: msg });
       return 'sin_compra';
     }
-    this.retry.delete(slug);
     const t = this.ctx.provider.nowSec();
     const o = e.output;
     const side: 'Up' | 'Down' = o.p_up >= 0.5 ? 'Up' : 'Down';
@@ -216,12 +261,12 @@ export class PilotService {
       : `POLY estima ${pct(o.p_up)} de que SUBA y ${pct(o.p_down)} de que BAJE: elige ${side === 'Up' ? 'SUBE (Up)' : 'BAJA (Down)'}, el lado más probable.`;
     const rec = e.recommendation;
     const recNote = rec.action === 'none'
-      ? ' El análisis de ventaja decía NO OPERAR; el piloto de prueba intenta comprar igualmente el lado más probable.'
+      ? ' El análisis de ventaja decía NO OPERAR; el piloto de prueba compra igualmente el lado más probable.'
       : rec.action === (side === 'Up' ? 'up' : 'down') ? ' El análisis de ventaja también decía OPERAR este lado.' : ' El análisis de ventaja prefería el otro lado; el piloto sigue la dirección más probable.';
     const acct = this.paper.account();
     const balance = new Decimal(acct.balance);
     const budget = pilotBudget(balance, cfg.percent);
-    const decided = {
+    const decided: PilotDecision = {
       ...base,
       decided_at_utc: iso(t),
       seconds_before_close: end - t,
@@ -245,21 +290,31 @@ export class PilotService {
       model_version: o.model_version ?? UPDOWN_MODEL_VERSION,
     };
     const noBuy = (reason: string, error: string | null = null) => {
-      this.insert({ ...decided, status: 'sin_compra', reason: `Intento sin compra: ${reason}${recNote}`, error });
+      this.waiting.delete(slug);
+      this.insert({ ...decided, status: 'sin_compra', reason: `Intento sin compra: ${reason}${triesTxt()}${recNote}`, error });
       return 'sin_compra' as const;
     };
+    /** Sin vendedor (o sin nada comprable): esperar y reintentar en el próximo paso, salvo que ya no quede tiempo. */
+    const waitOrGiveUp = (why: string) => {
+      if (!lastChance && this.ctx.provider.nowSec() + 5 <= hardDeadline) {
+        this.waiting.set(slug, { ...w0, reason: why, row: decided });
+        return null;
+      }
+      return noBuy(`${why} y siguió así hasta ${PILOT_CLOSE_MARGIN} s antes del cierre. En Polymarket real tampoco se habría podido comprar.`);
+    };
     if (t > end - 5) return noBuy('los datos llegaron cuando la ventana ya estaba cerrando.');
-    if (budget.lt(PILOT_MIN_ORDER)) return noBuy(`el importe calculado (${cfg.percent} % de ${usd(balance)} = ${usd(budget)}) es menor que el mínimo de ${usd(PILOT_MIN_ORDER)} por compra.`);
-    if (!book?.asks.length) return noBuy(`nadie vendía ${side} en ese momento (el libro no tenía ofertas de venta), así que no había precio de compra válido.`);
+    // El mínimo se aplica al importe decidido (saldo × %), no a lo que queda tras restar la comisión.
+    if (budget.lt(PILOT_MIN_ORDER)) return noBuy(`el importe calculado (${cfg.percent} % de ${usd(balance)} = ${usd(budget)}) es menor que el mínimo de ${usd(PILOT_MIN_ORDER)} por compra. Sube el porcentaje o el capital.`);
+    if (!book?.asks.length) return waitOrGiveUp(`nadie vendía ${side} (el libro no tenía ofertas de venta)`);
     const { fill, cost } = fitToBudget(book.asks, budget, rate);
-    if (fill.shares.lte(0) || cost.lt(PILOT_MIN_ORDER)) {
-      return noBuy(`liquidez insuficiente: con las ofertas de venta de ${side} sólo se podían comprar ${usd(cost)} (mínimo ${usd(PILOT_MIN_ORDER)}).`);
-    }
+    if (fill.shares.lte(0)) return waitOrGiveUp(`las ofertas de venta de ${side} no alcanzaban para comprar nada`);
     if (cost.gt(balance)) return noBuy(`saldo insuficiente: hacían falta ${usd(cost)} y había ${usd(balance)}.`);
+    this.waiting.delete(slug);
     const fee = round5(fill.fee_raw);
     const partial = !fill.filled_fully;
+    const late = w0.tries > 1 ? ` Compró al intento ${w0.tries} (a ${end - t} s del cierre): antes ${w0.reason}.` : '';
     const reason = `Compró ${side === 'Up' ? 'SUBE (Up)' : 'BAJA (Down)'}: ${es(fill.shares, 2)} participaciones a ${es(fill.avg_price, 3)} de media, coste ${usd(cost)} (comisión ${es(fee, 4)}) = ${cfg.percent} % de ${usd(balance)}.`
-      + (partial ? ` Compra parcial: el libro sólo tenía ofertas por ${usd(cost)} de los ${usd(budget)} previstos.` : '') + recNote;
+      + (partial ? ` Compra parcial: el libro sólo tenía ofertas por ${usd(cost)} de los ${usd(budget)} previstos.` : '') + late + recNote;
     const id = this.ctx.newId();
     this.ctx.db.tx(() => {
       const posId = this.paper.openNoTx(e.w, side, e.tokens[side === 'Up' ? 'up' : 'down'], fill.stake_filled, fill, rate.toFixed(), { origin: 'poly-auto', p_up: o.p_up, label: 'Piloto' });
@@ -358,10 +413,24 @@ export class PilotService {
       current: current ? { ...current, display_state: this.displayState(current, now) } : null,
       last,
       open,
-      pending_retry: this.retry.get(updownSlug(cfg.asset, PILOT_INTERVAL, start)) ?? null,
+      pending_retry: (() => {
+        const w = this.waiting.get(updownSlug(cfg.asset, PILOT_INTERVAL, start));
+        return w ? { tries: w.tries, reason: w.reason, since_sec: w.first_try_sec, side: w.row?.side ?? null, p_up: w.row?.p_up ?? null } : null;
+      })(),
       last_error: this.lastError,
       budget_now: pilotBudget(this.paper.account().balance, cfg.percent).toFixed(2),
+      notice: this.notice(),
+      counts: this.counts(),
     };
+  }
+
+  /** Totales de la fuente activa desde el último reinicio de la cuenta. */
+  counts() {
+    const since = this.paper.account().reset_at_utc;
+    const r = this.ctx.db.all<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM pilot_decisions WHERE source = ? AND decided_at_utc >= ? GROUP BY status', [this.source, since]);
+    const by = Object.fromEntries(r.map((x) => [x.status, Number(x.n)]));
+    const bought = (by.abierta ?? 0) + (by.ganada ?? 0) + (by.perdida ?? 0) + (by.vendida ?? 0) + (by.sin_resolucion ?? 0);
+    return { bought, no_buy: by.sin_compra ?? 0, won: by.ganada ?? 0, lost: by.perdida ?? 0, open: by.abierta ?? 0 };
   }
 
   /** Exportación del historial de la fuente activa (simulado y real nunca se mezclan en un archivo). */

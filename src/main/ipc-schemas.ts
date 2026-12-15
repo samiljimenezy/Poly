@@ -134,6 +134,7 @@ export const schemas = {
   'pilot.history': z.object({ limit: z.number().int().min(1).max(1000).optional() }).optional(),
   'pilot.tick': z.undefined().optional(),
   'pilot.recheck': z.undefined().optional(),
+  'pilot.dismissNotice': z.undefined().optional(),
   'pilot.export': z.object({ format: z.enum(['csv', 'json']) }),
   'paper.view': z.undefined().optional(),
   'paper.summary': z.undefined().optional(),

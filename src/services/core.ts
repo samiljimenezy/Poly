@@ -47,6 +47,7 @@ export function createCore(o: CoreOptions) {
   const forward = new ForwardTester(ctx, paper, measure);
   const pilot = new PilotService(ctx, paper, forward);
   pilot.init();
+  pilot.init082();
   // 0.8.1: la caché HTTP no debe inflar la base (llegó a 70 MB que se reescribían en cada guardado).
   {
     const freed = new Cache(ctx).prune();
@@ -129,6 +130,7 @@ export function createCore(o: CoreOptions) {
     'pilot.setConfig': (a) => pilot.setConfig(a),
     'pilot.history': (a) => pilot.history({ limit: a?.limit ?? 50 }),
     'pilot.tick': () => pilot.tick(),
+    'pilot.dismissNotice': () => { pilot.dismissNotice(); return true; },
     'pilot.recheck': async () => { paper.recheckNow(); await paper.settle(); return { synced: pilot.sync() }; },
     'paper.view': () => track(paper.view()),
     'paper.summary': () => paper.summary(),

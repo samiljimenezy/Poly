@@ -63,6 +63,7 @@ async function setup(opts: { file?: string; clk?: { t: number }; provider?: Scri
   const db = await Db.open({ filePath: opts.file ?? null });
   const core = createCore({ db, provider, appVersion: 'test', now: () => new Date(clk.t * 1000) });
   core.forward.setConfig({ ...core.forward.config(), enabled: false, pairs: [] }); // aislar: sólo el piloto
+  if (!opts.file) core.pilot.setConfig({ decision_seconds: 60 }); // las pruebas usan 60 s salvo que digan otra cosa
   /** Lleva el reloj a `s` segundos antes del cierre de la ventana `w` (0 = la que empieza en T0) y ejecuta un paso. */
   const at = async (s: number, w = 0) => { clk.t = T0 + 300 * (w + 1) - s; return core.tick(); };
   const rows = () => core.pilot.history({ limit: 500 });
@@ -155,7 +156,7 @@ describe('piloto de prueba: decisiones', () => {
     expect(r.status).toBe('abierta');
     expect(r.p_up).toBeGreaterThan(0.7);
     expect(r.side_reason).toMatch(/de que SUBA.*elige SUBE \(Up\)/);
-    expect(r.reason).toMatch(/^Compró SUBE \(Up\).*NO OPERAR.*intenta comprar igualmente/);
+    expect(r.reason).toMatch(/^Compró SUBE \(Up\).*NO OPERAR.*compra igualmente el lado más probable/);
     expect(Number(r.avg_price)).toBeCloseTo(0.97, 6);
   });
 
@@ -212,16 +213,47 @@ describe('piloto de prueba: intentos sin compra (con su motivo)', () => {
     expect(s.core.paper.positions({ limit: 10 })).toHaveLength(0);
   });
 
-  it('nadie vende el lado elegido', async () => {
+  it('nadie vende el lado elegido: reintenta cada paso y compra en cuanto aparece un vendedor', async () => {
     const s = await setup();
     s.provider.upAsks = [];
     s.core.pilot.setConfig({ enabled: true });
     await s.at(60);
-    expect(s.rows()[0]!.status).toBe('sin_compra');
-    expect(s.rows()[0]!.reason).toMatch(/nadie vendía Up/);
+    await s.at(55);
+    expect(s.rows()).toHaveLength(0); // no se rinde: sigue esperando vendedor
+    expect(s.core.pilot.status().pending_retry).toMatchObject({ tries: 2, side: 'Up' });
+    expect(s.core.pilot.status().pending_retry!.reason).toMatch(/nadie vendía Up/);
+    s.provider.upAsks = [{ price: '0.97', size: '1000' }];
+    await s.at(50);
+    const r = s.rows()[0]!;
+    expect(r.status).toBe('abierta');
+    expect(r.seconds_before_close).toBe(50);
+    expect(r.scheduled_decision_utc).toBe(new Date((T0 + 240) * 1000).toISOString());
+    expect(r.reason).toMatch(/Compró al intento 3 \(a 50 s del cierre\): antes nadie vendía Up/);
   });
 
-  it('liquidez muy escasa: compra parcial si llega al mínimo; si no, sin compra', async () => {
+  it('si nadie vende en toda la ventana, lo registra al final con el motivo', async () => {
+    const s = await setup();
+    s.provider.upAsks = [];
+    s.core.pilot.setConfig({ enabled: true });
+    for (let x = 60; x >= 10; x -= 5) await s.at(x);
+    const r = s.rows()[0]!;
+    expect(r.status).toBe('sin_compra');
+    expect(r.reason).toMatch(/nadie vendía Up.*hasta 10 s antes del cierre.*tampoco se habría podido comprar.*Lo intentó 11 veces/);
+  });
+
+  it('10 % de 10 USDC (1,00 USDC exacto) sí compra: el mínimo se aplica al importe decidido, no a lo que queda tras la comisión', async () => {
+    const s = await setup();
+    s.core.paper.reset('10');
+    s.core.pilot.setConfig({ enabled: true, percent: 10 });
+    await s.at(60);
+    const r = s.rows()[0]!;
+    expect(r.status).toBe('abierta');
+    expect(r.requested_amount).toBe('1.00');
+    expect(new Decimal(r.used_amount!).lte('1.00')).toBe(true);
+    expect(new Decimal(r.used_amount!).gte('0.95')).toBe(true);
+  });
+
+  it('liquidez escasa: compra lo que haya y lo dice (aunque sea menos de 1 USDC)', async () => {
     const s = await setup();
     s.provider.upAsks = [{ price: '0.60', size: '3' }]; // 1,80 USDC disponibles
     s.core.pilot.setConfig({ enabled: true, percent: 50 });
@@ -230,8 +262,8 @@ describe('piloto de prueba: intentos sin compra (con su motivo)', () => {
     expect(s.rows()[0]!.reason).toMatch(/Compra parcial/);
     s.provider.upAsks = [{ price: '0.60', size: '1' }]; // 0,60 USDC
     await s.at(60, 1);
-    expect(s.rows()[0]!.status).toBe('sin_compra');
-    expect(s.rows()[0]!.reason).toMatch(/liquidez insuficiente/);
+    expect(s.rows()[0]!.status).toBe('abierta');
+    expect(Number(s.rows()[0]!.shares)).toBeCloseTo(1, 6);
   });
 
   it('fallo de la API: reintenta dentro de la tolerancia y, si sigue, registra el error', async () => {
@@ -240,15 +272,11 @@ describe('piloto de prueba: intentos sin compra (con su motivo)', () => {
     s.provider.failBooks = 1;
     await s.at(60);
     expect(s.rows()).toHaveLength(0); // primer fallo: reintenta
-    expect(s.core.pilot.status().pending_retry).toMatch(/503/);
+    expect(s.core.pilot.status().pending_retry!.reason).toMatch(/503/);
     await s.at(55);
     expect(s.rows()[0]!.status).toBe('abierta'); // el reintento funcionó
     s.provider.failBooks = 99;
-    await s.at(60, 1);
-    await s.at(55, 1);
-    await s.at(50, 1);
-    await s.at(45, 1);
-    await s.at(40, 1); // fin de la tolerancia (20 s)
+    for (let x = 60; x >= 10; x -= 5) await s.at(x, 1); // reintenta hasta 10 s antes del cierre
     const r = s.rows()[0]!;
     expect(r.status).toBe('sin_compra');
     expect(r.error).toMatch(/503/);
@@ -259,7 +287,7 @@ describe('piloto de prueba: intentos sin compra (con su motivo)', () => {
     const s = await setup();
     s.provider.noEvent = true;
     s.core.pilot.setConfig({ enabled: true });
-    for (const x of [60, 55, 50, 45, 40]) await s.at(x);
+    for (let x = 60; x >= 10; x -= 5) await s.at(x);
     expect(s.rows()[0]!.status).toBe('sin_compra');
     expect(s.rows()[0]!.error).toMatch(/no publicada/);
   });
@@ -380,7 +408,7 @@ describe('piloto de prueba: persistencia y exportación', () => {
     s.core.pilot.setConfig({ enabled: true });
     await s.at(60);
     s.provider.upAsks = [];
-    await s.at(60, 1);
+    for (let x = 60; x >= 10; x -= 5) await s.at(x, 1);
     const csv = s.core.pilot.exportCsv();
     const lines = csv.trim().split('\r\n');
     expect(lines).toHaveLength(3);
@@ -393,3 +421,33 @@ describe('piloto de prueba: persistencia y exportación', () => {
     expect(schemas['pilot.export'].safeParse({ format: 'xml' }).success).toBe(false);
   });
 });
+
+describe('piloto de prueba: ajuste 0.8.2', () => {
+  it('el valor por defecto es 180 s; quien tenía el antiguo (60 s) pasa a 180 con aviso; otro valor no se toca', async () => {
+    const T = 1797163200;
+    const mk = async (saved?: number) => {
+      const db = await Db.open({ filePath: null });
+      if (saved) db.run("INSERT INTO settings(key, value) VALUES ('pilot', ?)", [JSON.stringify({ enabled: true, asset: 'btc', percent: 10, decision_seconds: saved, effective_from_utc: new Date(T * 1000).toISOString(), updated_at_utc: 'x' })]);
+      return createCore({ db, provider: new FixtureProvider(() => T + 10), appVersion: 't', now: () => new Date((T + 10) * 1000) });
+    };
+    expect((await mk()).pilot.config().decision_seconds).toBe(180);
+    const a = await mk(60);
+    expect(a.pilot.config().decision_seconds).toBe(180);
+    expect(a.pilot.config().enabled).toBe(true);
+    expect(a.pilot.status().notice).toMatch(/de 60 s a 180 s/);
+    a.pilot.dismissNotice();
+    expect(a.pilot.status().notice).toBeNull();
+    expect((await mk(45)).pilot.config().decision_seconds).toBe(45);
+  });
+
+  it('el panel tiene contadores de compras, ganadas, perdidas y sin compra', async () => {
+    const s = await setup();
+    s.core.pilot.setConfig({ enabled: true });
+    await s.at(60);
+    s.provider.downAsks = []; s.provider.upAsks = [];
+    for (let x = 60; x >= 10; x -= 5) await s.at(x, 1);
+    await s.at(60, 2); // también liquida la primera (gana Up)
+    expect(s.core.pilot.status().counts).toMatchObject({ bought: 1, won: 1, no_buy: 1 });
+  });
+});
+

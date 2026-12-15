@@ -16,7 +16,7 @@ type Status = ReturnType<PilotService['status']>;
 
 const ASSETS: [PilotAsset, string][] = [['btc', 'Bitcoin (BTC)'], ['eth', 'Ethereum (ETH)'], ['sol', 'Solana (SOL)']];
 const PCT_CHIPS = [1, 5, 10, 25, 50, 100];
-const SEC_CHIPS = [20, 30, 60, 120];
+const SEC_CHIPS = [60, 120, 180, 240];
 
 const n2 = (v: string | number) => Number(v).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const usd = (v?: string | number | null) => (v === undefined || v === null || v === '' ? '—' : `${n2(v)} USDC`);
@@ -109,6 +109,8 @@ export function UpDown({ nav }: { nav: Nav }) {
 
 function PilotPanel({ st, nowSec, onChange }: { st: Status; nowSec: number; onChange: () => void }) {
   const toast = useToast();
+  const [acct, setAcct] = useState<AccountView | null>(null);
+  onRefresh(() => { call<AccountView>('paper.view').then(setAcct).catch(() => {}); }, 6000);
   const c = st.config;
   const [pct, setPct] = useState(String(c.percent));
   const [secs, setSecs] = useState(String(c.decision_seconds));
@@ -162,6 +164,18 @@ function PilotPanel({ st, nowSec, onChange }: { st: Status; nowSec: number; onCh
         </div>
       </div>
 
+      {st.notice && (
+        <div class="mt"><Notice tone="warn"><div class="row between wrap" style={{ gap: 8 }}><span>{st.notice}</span><button class="btn sm" onClick={() => call('pilot.dismissNotice').then(onChange)}>Entendido</button></div></Notice></div>
+      )}
+
+      <div class="grid g4 mt" style={{ gap: 10 }}>
+        <Big label="Saldo disponible" value={acct ? usd(acct.available) : '…'} sub={acct ? `aportaste ${usd(acct.contributed)}` : ''} />
+        <Big label={`Ganancias / pérdidas${acct?.includes_estimate ? ' (con estimación)' : ''}`} value={acct ? signedUsd(acct.total_pnl) : '…'} cls={acct ? tone(acct.total_pnl) : ''}
+          sub={acct ? `${acct.total_return === null ? '—' : `${Number(acct.total_return) > 0 ? '+' : ''}${(Number(acct.total_return) * 100).toFixed(2).replace('.', ',')} %`} · cobrado ${signedUsd(acct.realized_pnl)}` : ''} />
+        <Big label="En operaciones abiertas" value={acct ? usd(acct.committed) : '…'} sub={acct ? `${acct.open_positions} abierta(s)${acct.estimated_value !== null ? ` · valen ~${usd(acct.estimated_value)}` : ''}` : ''} />
+        <Big label="Compras del piloto" value={`${st.counts.bought}`} sub={`${st.counts.won} ganadas · ${st.counts.lost} perdidas · ${st.counts.no_buy} sin compra`} />
+      </div>
+
       <div class={`mt outcome-card ${state.tone === 'neg' ? 'neg' : state.tone === 'pos' ? 'pos' : ''}`} style={{ gap: 4 }}>
         <div class="row wrap" style={{ gap: 8 }}><Badge tone={state.tone}>{state.title}</Badge><span class="small">{state.detail}</span></div>
         {state.extra && <div class="tiny dim">{state.extra}</div>}
@@ -200,7 +214,7 @@ function PilotPanel({ st, nowSec, onChange }: { st: Status; nowSec: number; onCh
             </div>
             <div class={`tiny ${secOk ? 'dim' : 'neg'}`}>
               {secOk
-                ? <>Decidirá al minuto {mmss(st.limits.window_seconds - secNum)} de cada ventana de 5:00. Rango permitido: {st.limits.min_seconds}–{st.limits.max_seconds} s (con menos no da tiempo a consultar y comprar; con más, la ventana aún no publicó su precio de referencia).</>
+                ? <>Empieza a intentar comprar al minuto {mmss(st.limits.window_seconds - secNum)} de cada ventana de 5:00; si nadie vende, lo reintenta cada 5 s hasta 10 s antes del cierre. Cuanto más tarde, más a menudo el resultado ya está casi decidido y nadie vende el lado ganador (a 60 s pasaba en 6 de cada 10 ventanas). Rango: {st.limits.min_seconds}–{st.limits.max_seconds} s.</>
                 : `Fuera de rango: usa entre ${st.limits.min_seconds} y ${st.limits.max_seconds} segundos.`}
             </div>
           </div>
@@ -211,6 +225,16 @@ function PilotPanel({ st, nowSec, onChange }: { st: Status; nowSec: number; onCh
         {' '}Cada cambio se aplica desde la primera ventana que todavía no llegó a su momento de decisión. El piloto sólo funciona con POLY abierto (puede estar minimizado) y el equipo despierto.
       </div>
     </section>
+  );
+}
+
+function Big({ label, value, sub, cls }: { label: string; value: string; sub?: string; cls?: string }) {
+  return (
+    <div class="outcome-card" style={{ gap: 2, padding: '10px 12px' }}>
+      <span class="tiny dim">{label}</span>
+      <b class={cls} style={{ fontSize: 22, fontVariantNumeric: 'tabular-nums', letterSpacing: '-.01em' }}>{value}</b>
+      {sub && <span class="tiny dim">{sub}</span>}
+    </div>
   );
 }
 
@@ -240,7 +264,11 @@ function stateOf(st: Status, nowSec: number): { title: string; detail: string; t
       : cur.pnl !== null ? `${label}: ${signedUsd(cur.pnl)}` : label;
     return { title: label, tone: t, detail, extra: st.next ? `Siguiente decisión en la ventana ${hm(st.next.window_start_sec)}–${hm(st.next.window_end_sec)} UTC.` : undefined };
   }
-  if (st.pending_retry) return { title: 'Reintentando', tone: 'warn', detail: `Falló la consulta de datos (${st.pending_retry}). Vuelve a intentarlo en unos segundos, dentro del margen permitido.`, extra: lastTxt };
+  if (st.pending_retry) {
+    const w = st.pending_retry;
+    const lado = w.side ? `Eligió ${sideTxt(w.side)}${w.p_up !== null ? ` (${pct1(w.side === 'Up' ? w.p_up : 1 - w.p_up)})` : ''}, pero ` : '';
+    return { title: 'Esperando vendedor', tone: 'warn', detail: `${lado}${w.reason}. Vuelve a intentarlo cada 5 s hasta 10 s antes del cierre y compra en cuanto alguien venda (intento ${w.tries}).`, extra: lastTxt };
+  }
   if (st.next && st.next.decision_sec <= nowSec) return { title: 'Decidiendo', tone: 'acc', detail: 'Consultando la ventana, los precios y el libro de órdenes…', extra: lastTxt };
   const open = st.open.find((r) => r.display_state !== 'esperando_cierre');
   if (open) return { title: STATE_LABEL[open.display_state][0], tone: 'acc', detail: `Operación de la ventana ${winLabel(open)} UTC: ${open.display_state === 'sin_resolucion' ? 'Polymarket aún no publicó el resultado oficial; se sigue verificando.' : 'esperando la resolución oficial.'}`, extra: lastTxt };
