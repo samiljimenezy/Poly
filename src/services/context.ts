@@ -13,11 +13,24 @@ export interface ServiceContext {
 export const nowIso = (ctx: ServiceContext) => ctx.now().toISOString();
 
 /** Caché HTTP persistente con expiración visible. Clave incluye la fuente (simulado vs real). */
+/** Respuestas mayores que esto no se guardan en la base (sólo en memoria): en 0.8.0 la caché llegó a 70 MB y se reescribía entera en cada guardado. */
+export const CACHE_MAX_PERSIST_BYTES = 256 * 1024;
+type MemEntry = { body: string; fetched_at_utc: string; expires_at_utc: string };
+const memByCtx = new WeakMap<object, Map<string, MemEntry>>();
+
 export class Cache {
   constructor(private ctx: ServiceContext) {}
 
+  private get mem(): Map<string, MemEntry> {
+    let m = memByCtx.get(this.ctx.db);
+    if (!m) memByCtx.set(this.ctx.db, (m = new Map()));
+    return m;
+  }
+
   get(key: string): { body: unknown; fetched_at_utc: string; expires_at_utc: string; expired: boolean } | undefined {
     const k = `${this.ctx.provider.source}|${key}`;
+    const m = this.mem.get(k);
+    if (m) return { body: JSON.parse(m.body), fetched_at_utc: m.fetched_at_utc, expires_at_utc: m.expires_at_utc, expired: Date.parse(m.expires_at_utc) <= this.ctx.now().getTime() };
     const r = this.ctx.db.get<{ body: string; fetched_at_utc: string; expires_at_utc: string }>('SELECT body, fetched_at_utc, expires_at_utc FROM http_cache WHERE key = ?', [k]);
     if (!r) return undefined;
     return { body: JSON.parse(r.body), fetched_at_utc: r.fetched_at_utc, expires_at_utc: r.expires_at_utc, expired: Date.parse(r.expires_at_utc) <= this.ctx.now().getTime() };
@@ -26,9 +39,31 @@ export class Cache {
   set(key: string, body: unknown, ttlSeconds: number) {
     const k = `${this.ctx.provider.source}|${key}`;
     const now = this.ctx.now();
+    const json = JSON.stringify(body);
+    const entry = { body: json, fetched_at_utc: now.toISOString(), expires_at_utc: new Date(now.getTime() + ttlSeconds * 1000).toISOString() };
+    if (json.length > CACHE_MAX_PERSIST_BYTES) {
+      // Grande: sólo en memoria (sigue sirviendo de respaldo sin conexión mientras POLY esté abierto).
+      if (this.mem.size >= 200) this.mem.delete(this.mem.keys().next().value!);
+      this.mem.set(k, entry);
+      this.ctx.db.run('DELETE FROM http_cache WHERE key = ?', [k]);
+      return;
+    }
+    this.mem.delete(k);
     this.ctx.db.run('INSERT OR REPLACE INTO http_cache(key, body, source, fetched_at_utc, expires_at_utc) VALUES (?,?,?,?,?)', [
-      k, JSON.stringify(body), this.ctx.provider.source, now.toISOString(), new Date(now.getTime() + ttlSeconds * 1000).toISOString(),
+      k, json, this.ctx.provider.source, entry.fetched_at_utc, entry.expires_at_utc,
     ]);
+  }
+
+  /**
+   * Limpieza al arrancar: quita de la base las respuestas grandes y las vencidas hace más de 7 días.
+   * Devuelve los bytes liberados (si son muchos, quien llama compacta con VACUUM).
+   */
+  prune(): number {
+    const cutoff = new Date(this.ctx.now().getTime() - 7 * 86400_000).toISOString();
+    const r = this.ctx.db.get<{ bytes: number }>('SELECT COALESCE(SUM(length(body)),0) AS bytes FROM http_cache WHERE length(body) > ? OR expires_at_utc < ?', [CACHE_MAX_PERSIST_BYTES, cutoff]);
+    const bytes = Number(r?.bytes ?? 0);
+    if (bytes > 0) this.ctx.db.run('DELETE FROM http_cache WHERE length(body) > ? OR expires_at_utc < ?', [CACHE_MAX_PERSIST_BYTES, cutoff]);
+    return bytes;
   }
 
   /**
@@ -59,6 +94,7 @@ export class Cache {
   }
 
   clear() {
+    this.mem.clear();
     this.ctx.db.run('DELETE FROM http_cache');
   }
 }

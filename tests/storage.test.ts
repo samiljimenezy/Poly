@@ -50,7 +50,7 @@ describe('almacenamiento SQLite y migraciones', () => {
     const bad = [...MIGRATIONS.slice(0, 1), { version: 50, name: 'rota', sql: 'ALTER TABLE no_existe ADD COLUMN x INT;' }];
     await expect(Db.open({ filePath: file, migrations: bad })).rejects.toBeInstanceOf(MigrationError);
     expect(Buffer.compare(before, fs.readFileSync(file))).toBe(0);
-    expect(fs.readdirSync(path.join(dir, 'backups')).length).toBe(1);
+    expect(fs.readdirSync(path.join(dir, 'backups')).filter((f) => f.startsWith('poly-antes-de-migrar')).length).toBe(1);
   });
 
   it('se niega a abrir un esquema más nuevo que el soportado', async () => {

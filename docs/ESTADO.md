@@ -1,6 +1,17 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.8.0 (esquema SQLite v6, contrato 1.9.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.8.1 (esquema SQLite v6, contrato 1.9.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.8.1 — base de datos a prueba de apagones (D32)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Guardado duradero (fsync antes de renombrar), guardados agrupados, copia automática horaria (24) | ✅ | `tests/recovery.test.ts` |
+| Caché HTTP fuera de la base para respuestas > 256 KB; limpieza + VACUUM al arrancar | ✅ | `tests/recovery.test.ts`; base real del usuario 71 MB → 1,3 MB |
+| Base dañada al arrancar ⇒ diálogo: restaurar la copia válida más reciente / base nueva / salir; el dañado se aparta, nunca se borra | ✅ | `tests/recovery.test.ts`; app real con el archivo de ceros real del usuario |
+| Pruebas | ✅ | `npm test` 149/149, typecheck, E2E 35/35, actualización 0.1.0 → v6 y 0.7.0 → v6 |
+
+Pendiente: probar en Windows el diálogo de recuperación al abrir la 0.8.1 (es lo primero que verá el usuario).
 
 ## Novedades 0.8.0 — piloto de prueba Up/Down 5 min y cuenta que se entiende
 
@@ -177,8 +188,10 @@ Carpeta: `releases/<versión>/` dentro del proyecto. Instalación por usuario; r
 | 0.7.0 | `POLY.exe` instalado | `f3c950b72710d7b36c2460db44c3954b9b1e1280df8bb5dc32530696d3928959` | 250,9 MB |
 | 0.6.0 | `releases/0.6.0/POLY-Setup-0.6.0.exe` | `9ec809b08e78cb6133ee273243096eb2547368e480fd0e2ece3f49a908d08ddd` | 121,6 MB |
 | 0.6.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `29db21d3d8818107456c6f4e97ec7e5c3b655b9ba6a475b3ad05a14a05ba9923` | 250,9 MB |
-| **0.8.0** | `releases/0.8.0/POLY-Setup-0.8.0.exe` | `e77b71b1c2d767ec35413e30296f1dd3a5a579528fb97a06de0ad03ebeaae797` | 121,6 MB |
-| **0.8.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `4fc3f48d037b31aa57fdc930f5025238fba22fe1165c749b3f20e9b7b3b6ee53` | 250,9 MB |
+| 0.8.0 | `releases/0.8.0/POLY-Setup-0.8.0.exe` | `e77b71b1c2d767ec35413e30296f1dd3a5a579528fb97a06de0ad03ebeaae797` | 121,6 MB |
+| 0.8.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `4fc3f48d037b31aa57fdc930f5025238fba22fe1165c749b3f20e9b7b3b6ee53` | 250,9 MB |
+| **0.8.1** | `releases/0.8.1/POLY-Setup-0.8.1.exe` | `e39631a161639b4aa2adb18cdaa8f51072685636d78ddaf66ac120e4da43c9bf` | 121,6 MB |
+| **0.8.1** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `aafaf346f4122277cf9f63a9133bc7a669ea535d8cef489b47f3aeae8a76dc6d` | 250,9 MB |
 
 - No se entrega paquete portable: `POLY.exe` necesita las DLL y `resources\app.asar` de su carpeta de instalación; no es un archivo único.
 - Los Setup no incluyen datos personales, bases de datos ni secretos (contenido: `app.asar` con `app/` compilado y `package.json`).

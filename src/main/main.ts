@@ -14,6 +14,8 @@ import { ENGINE_VERSION } from '../backtest/engine';
 import { FORMULA_VERSION } from '../analytics/engine';
 import { CONTRACT_VERSION, type AppInfo } from '../shared/contracts';
 import { Db, MigrationError } from '../storage/db';
+import { LATEST_SCHEMA_VERSION } from '../storage/migrations';
+import { checkDbFile, findRecoveryCandidates, restoreFrom, setAsideDamaged } from '../storage/recovery';
 import { createLogger } from './log';
 import { schemas, type Method } from './ipc-schemas';
 import { inspectInstaller, scanInstallers } from '../updates/localInstaller';
@@ -74,13 +76,62 @@ function makeProvider(demo: boolean) {
   return new PolymarketProvider(http);
 }
 
+/**
+ * La base está dañada: explicar y ofrecer restaurar la copia válida más reciente o empezar de cero.
+ * Nunca se borra el archivo dañado (se aparta como poly-danada-<fecha>.sqlite). Devuelve false si el usuario sale.
+ */
+async function recoverDamagedDb(problem: string, wasm: Uint8Array): Promise<boolean> {
+  log('error', `Base de datos dañada (${dbPath}): ${problem}`);
+  const cands = await findRecoveryCandidates(backupDir, LATEST_SCHEMA_VERSION, wasm);
+  const best = cands[0];
+  const when = (iso: string) => new Date(iso).toLocaleString('es-ES', { dateStyle: 'medium', timeStyle: 'short' });
+  const buttons = best ? [`Restaurar la copia del ${when(best.modified_utc)}`, 'Empezar con una base nueva', 'Salir'] : ['Empezar con una base nueva', 'Salir'];
+  const r = await dialog.showMessageBox({
+    type: 'warning',
+    title: 'POLY',
+    message: 'La base de datos de POLY está dañada',
+    detail: `El archivo ${dbPath} no se puede usar: ${problem}.\n\n`
+      + (best
+        ? `Copia válida más reciente: ${best.file_name} (${when(best.modified_utc)}, esquema v${best.schema_version}). Se recupera todo lo guardado hasta ese momento; lo posterior se pierde.\n\n`
+        : 'No se encontró ninguna copia válida en la carpeta de copias.\n\n')
+      + 'El archivo dañado NO se borra: se guarda como poly-danada-<fecha>.sqlite en la misma carpeta.',
+    buttons,
+    defaultId: 0,
+    cancelId: buttons.length - 1,
+    noLink: true,
+  });
+  const choice = buttons[r.response];
+  if (choice === 'Salir') return false;
+  if (best && r.response === 0) {
+    const aside = restoreFrom(best.path, dbPath);
+    log('info', `Base restaurada desde ${best.path}; dañada apartada en ${aside}`);
+  } else {
+    const aside = setAsideDamaged(dbPath);
+    log('info', `Base nueva; dañada apartada en ${aside}`);
+  }
+  return true;
+}
+
 async function start() {
   Menu.setApplicationMenu(null);
   const wasm = fs.readFileSync(path.join(__dirname, 'sql-wasm.wasm'));
+  if (fs.existsSync(dbPath)) {
+    const check = await checkDbFile(dbPath, wasm);
+    if (!check.ok && !(await recoverDamagedDb(check.problem ?? 'desconocido', wasm))) return app.exit(0);
+  }
   try {
     db = await Db.open({ filePath: dbPath, backupDir, wasmBinary: wasm, appVersion: APP_VERSION });
   } catch (e) {
-    return fatal('No se pudo abrir la base de datos de POLY', e);
+    if (!(e instanceof MigrationError) && /not a database|malformed|corrupt/i.test((e as Error).message)) {
+      if (!(await recoverDamagedDb((e as Error).message, wasm))) return app.exit(0);
+      try {
+        db = await Db.open({ filePath: dbPath, backupDir, wasmBinary: wasm, appVersion: APP_VERSION });
+      } catch (e2) {
+        return fatal('No se pudo abrir la base de datos de POLY', e2);
+      }
+    } else {
+      return fatal('No se pudo abrir la base de datos de POLY', e);
+    }
   }
   if (db.lastBackupPath) log('info', `Migración v${db.migratedFrom}→v${db.migratedTo}; copia en ${db.lastBackupPath}`);
   db.run('INSERT OR REPLACE INTO app_meta(key, value) VALUES (?,?)', ['last_app_version', APP_VERSION]);

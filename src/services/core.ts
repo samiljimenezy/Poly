@@ -17,6 +17,7 @@ import { UpDownService } from './updown';
 import { ForwardTester } from './forward';
 import { PaperService } from './paper';
 import { MeasureService } from './measure';
+import { Cache } from './context';
 import { PilotService } from './pilot';
 
 export interface CoreOptions {
@@ -46,6 +47,15 @@ export function createCore(o: CoreOptions) {
   const forward = new ForwardTester(ctx, paper, measure);
   const pilot = new PilotService(ctx, paper, forward);
   pilot.init();
+  // 0.8.1: la caché HTTP no debe inflar la base (llegó a 70 MB que se reescribían en cada guardado).
+  {
+    const freed = new Cache(ctx).prune();
+    if (freed > 1024 * 1024) {
+      o.db.raw.run('VACUUM');
+      o.db.saveNow();
+      ctx.log('info', `caché compactada: ${(freed / 1048576).toFixed(1)} MB liberados de la base`);
+    }
+  }
   const data = new DataService(ctx);
   const updates = new UpdateService(new NoRemoteChannel(), o.appVersion);
   const status = { last_ok_utc: null as string | null, last_error: null as string | null, last_error_utc: null as string | null };
