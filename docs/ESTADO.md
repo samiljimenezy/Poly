@@ -10,7 +10,7 @@
 | Pronóstico en vivo usa la combinación «POLY + mercado» aprendida | ✅ | `src/services/forecast.ts` |
 | Precio a superar oficial guardado; diferencia Chainlink−Binance con él | ✅ | `src/services/recorder.ts` |
 | RTDS sin bucle de reconexión (silencios seguidos cada vez más espaciados) | ✅ | `tests/live.test.ts` |
-| Capa compartida de consultas (caché corta, peticiones unidas, máx. 4 a la vez) | ✅ | 207 pruebas en verde con la capa activa |
+| Capa compartida de consultas (caché corta, peticiones unidas, máx. 4 a la vez) | ✅ | `npm test` 206/206, E2E 46/46 con la capa activa |
 
 ## Novedades 0.17.0 — Fase 7 «Veredicto» · candidata a 1.0.0 (D44)
 
@@ -336,8 +336,10 @@ Carpeta: `releases/<versión>/` dentro del proyecto. Instalación por usuario; r
 | 0.9.1 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `593ae9d7e0c6e5c277ab004f553be233c748d5b6260cb5f5e494a2db6ff0738f` | 250,9 MB |
 | 0.10.0 | `releases/0.10.0/POLY-Setup-0.10.0.exe` | `5b2cd80ab4abbebdc87dd88c7c97088b35cf476b23cb9eb5e53efb7424664b9f` | 121,6 MB |
 | 0.10.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `db75ee1073d3cd3440beb52f4db50fe736f80415845585f410d0245bdc9f6141` | 250,9 MB |
-| **0.17.0** | `releases/0.17.0/POLY-Setup-0.17.0.exe` (incluye 0.11.0–0.16.0; las intermedias no se compilaron por separado) | `fd0dce075b7b50089e678c01d770aff8f83e7ea7155f4cac9942ec9b12e372a0` | 121,7 MB |
-| **0.17.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `35d5f6780fb95bdbe8bf294c8d6e64d71038cabd2f5a5b0490523dd1a2a00170` | 250,9 MB |
+| 0.17.0 | `releases/0.17.0/POLY-Setup-0.17.0.exe` (incluye 0.11.0–0.16.0; las intermedias no se compilaron por separado) | `fd0dce075b7b50089e678c01d770aff8f83e7ea7155f4cac9942ec9b12e372a0` | 121,7 MB |
+| 0.17.0 | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `35d5f6780fb95bdbe8bf294c8d6e64d71038cabd2f5a5b0490523dd1a2a00170` | 250,9 MB |
+| **0.18.0** | `releases/0.18.0/POLY-Setup-0.18.0.exe` | `78f5b101ae9e0819a89956eba3f6fab8c76d54ae561e27c7067d11b37a762d88` | 121,7 MB |
+| **0.18.0** | `POLY.exe` instalado (= `dist/win-unpacked/POLY.exe` de esa compilación) | `8e2e07d4b1e9b3dcb56f49973a05dab302c6a1a9f4d7c19c5a5783cc91dea027` | 250,9 MB |
 
 - No se entrega paquete portable: `POLY.exe` necesita las DLL y `resources\app.asar` de su carpeta de instalación; no es un archivo único.
 - Los Setup no incluyen datos personales, bases de datos ni secretos (contenido: `app.asar` con `app/` compilado y `package.json`).
