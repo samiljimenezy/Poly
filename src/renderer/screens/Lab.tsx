@@ -25,8 +25,10 @@ function CheckpointTable({ run, sel, onSel }: { run: LabRunSummary; sel: number;
           <th class="num" title="Modelo que aprende de la historia">Aciertos modelo</th>
           <th class="num" title="Seguir el impulso del último minuto">Impulso</th>
           <th class="num" title="Mejora del error cuadrático (Brier) frente al base; z ≥ 2 = mejora clara">Mejora (z)</th>
-          <th class="num" title="Compras simuladas de 1 USD con ventaja ≥ mínima, comisión incluida">Compras</th>
-          <th class="num" title="Ganancia media por dólar apostado ± margen al 95 %, a precios SUPUESTOS">Ganancia/USD</th>
+          <th class="num" title="Aciertos del precio REAL de Polymarket en ese momento">Aciertos Polymarket</th>
+          <th class="num" title="POLY combinado con el precio de Polymarket contra el precio solo, en la parte más reciente que no vio; z ≥ 2 = añade información">POLY+mercado (z)</th>
+          <th class="num" title="Compras simuladas de 1 USD al precio real de Polymarket, con ventaja ≥ mínima y comisión">Compras</th>
+          <th class="num" title="Ganancia media por dólar apostado ± margen al 95 %, al precio real de Polymarket">Ganancia/USD</th>
         </tr></thead>
         <tbody>{run.checkpoints.map((c) => (
           <tr key={c.seconds_left} class={c.seconds_left === sel ? 'sel' : ''} style={{ cursor: 'pointer' }} onClick={() => onSel(c.seconds_left)}>
@@ -36,10 +38,14 @@ function CheckpointTable({ run, sel, onSel }: { run: LabRunSummary; sel: number;
             <td class="num"><b>{p1(c.model.accuracy)}</b> <span class="tiny dim">± {num(c.model.accuracy_ci * 100, 1)}</span></td>
             <td class="num">{p1(c.momentum_accuracy)}</td>
             <td class={`num ${c.gain_z >= 2 ? 'pos' : c.gain_z <= -2 ? 'neg' : ''}`}>{num(c.gain_z, 1)}</td>
-            <td class="num">{c.sim_model.trades}</td>
-            <td class={`num ${c.sim_model.trades && c.sim_model.roi - c.sim_model.roi_ci > 0 ? 'pos' : c.sim_model.trades && c.sim_model.roi + c.sim_model.roi_ci < 0 ? 'neg' : ''}`}>
-              {c.sim_model.trades ? <>{p1(c.sim_model.roi, true)} <span class="tiny dim">± {num(c.sim_model.roi_ci * 100, 1)}</span></> : '—'}
-            </td>
+            <td class="num">{c.market ? p1(c.market.accuracy) : '—'}</td>
+            <td class={`num ${(c.stack_vs_market_z ?? 0) >= 2 ? 'pos' : (c.stack_vs_market_z ?? 0) <= -2 ? 'neg' : ''}`}>{c.stack_vs_market_z === null || c.stack_vs_market_z === undefined ? '—' : num(c.stack_vs_market_z, 1)}</td>
+            {(() => { const sm = c.sim_stack ?? c.sim_model; return (<>
+              <td class="num">{sm.trades || '—'}</td>
+              <td class={`num ${sm.trades && sm.roi - sm.roi_ci > 0 ? 'pos' : sm.trades && sm.roi + sm.roi_ci < 0 ? 'neg' : ''}`}>
+                {sm.trades ? <>{p1(sm.roi, true)} <span class="tiny dim">± {num(sm.roi_ci * 100, 1)}</span></> : '—'}
+              </td>
+            </>); })()}
           </tr>
         ))}</tbody>
       </table>
@@ -175,6 +181,7 @@ export function Lab() {
   const [assets, setAssets] = useState<LabAsset[]>(['btc']);
   const [days, setDays] = useState(90);
   const [futures, setFutures] = useState(true);
+  const [pmDays, setPmDays] = useState(7);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -246,11 +253,16 @@ export function Lab() {
               <input type="checkbox" checked={futures} onChange={(e) => setFutures((e.target as HTMLInputElement).checked)} />
               <span class="small">Incluir futuros (diferencia con el contado y flujo en futuros)</span>
             </label>
+            <Field label="Días con precios REALES de Polymarket" hint="Para compararse con el mercado de verdad. Son 2 consultas por ventana (~576 por día y moneda): 7 días tardan unos minutos.">
+              <div class="row wrap" style={{ gap: 6 }}>
+                {[0, 3, 7, 14, 30].map((d) => <button key={d} class={`btn sm ${pmDays === d ? 'primary' : ''}`} onClick={() => setPmDays(d)}>{d}</button>)}
+              </div>
+            </Field>
             <div class="tiny dim">
               Descarga aproximada: <b>{num(est, 0)} MB</b> ({days} días × {assets.length} moneda{assets.length === 1 ? '' : 's'}). Las velas se procesan y se borran; sólo se guardan las filas de aprendizaje.
             </div>
             <div class="row wrap" style={{ gap: 8 }}>
-              <button class="btn primary" data-testid="lab-start" disabled={busy || !!active || !assets.length || !daysOk} onClick={() => act('lab.start', { assets, days, futures }, 'Empezó la descarga. Puedes seguir usando POLY.')}>
+              <button class="btn primary" data-testid="lab-start" disabled={busy || !!active || !assets.length || !daysOk} onClick={() => act('lab.start', { assets, days, futures, pm_days: Math.min(pmDays, days) }, 'Empezó la descarga. Puedes seguir usando POLY.')}>
                 <Icon name="download" />Descargar y analizar
               </button>
               {active && <button class="btn" onClick={() => act('lab.cancel', undefined, 'Se cancelará al terminar el archivo en curso.')}>Cancelar</button>}

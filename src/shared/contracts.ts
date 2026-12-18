@@ -6,7 +6,7 @@
  *  - Precios: string decimal en [0, 1] = USDC por participación.
  *  - Campos opcionales (`?`) ausentes significan "la fuente no lo facilitó", nunca 0.
  */
-export const CONTRACT_VERSION = '1.18.0';
+export const CONTRACT_VERSION = '1.19.0';
 
 export type DecimalString = string;
 export type IsoUtc = string;
@@ -482,6 +482,8 @@ export interface LabConfig {
   days: number;
   /** Incluir velas de 1 min de futuros USD-M (diferencia con el contado y flujo en futuros). */
   futures: boolean;
+  /** 1.19.0: días recientes (0–30) para los que se bajan los precios REALES de Polymarket de cada ventana. */
+  pm_days?: number;
 }
 export type LabJobState = 'inactivo' | 'descargando' | 'analizando' | 'listo' | 'cancelado' | 'error';
 export interface LabJob {
@@ -523,6 +525,15 @@ export interface LabCheckpointResult {
   gain: number;
   gain_z: number;
   sim_model: LabTradeSim;
+  /** 1.19.0 — Contra el precio REAL de Polymarket en ese momento (sólo ventanas con historial de precios). */
+  market: LabModelScore | null;
+  /** Mejora de POLY solo sobre el mercado (z; positivo = POLY acierta mejor que el precio). */
+  vs_market_z: number | null;
+  /** «POLY + mercado» contra el mercado solo, en la parte más reciente que no vio (z) y cuántos casos. */
+  stack_vs_market_z: number | null;
+  stack_holdout: number;
+  /** Compras simuladas al precio real de Polymarket con la combinación, en la parte más reciente. */
+  sim_stack: LabTradeSim | null;
   features: string[];
   /** Señales que más pesan en el modelo final (coeficiente estandarizado). */
   top_features: { feature: string; label: string; weight: number }[];
@@ -543,6 +554,9 @@ export interface LabRunSummary {
   checkpoints: LabCheckpointResult[];
   model_id: string | null;
   notes: string[];
+  /** 1.19.0: ventanas con precio real de Polymarket y coincidencia del resultado reconstruido con el oficial. */
+  market_windows?: number;
+  official_match?: { n: number; same: number } | null;
 }
 
 // ─────────────────────────── Recolector de señales en vivo (1.14.0, esquema v9) ───────────────────────────
@@ -585,6 +599,8 @@ export interface LiveSignalRow {
   market_p_up: number | null;
   /** Pronóstico de POLY en ese instante (0.13.0+), si había modelo. */
   p_model: number | null;
+  /** 1.19.0: precio a superar OFICIAL publicado por Polymarket (Chainlink), si ya estaba. */
+  ptb_official?: number | null;
   /** Opinión del modelo preentrenado (complemento local, 0.14.0+), si estaba conectado. */
   p_pretrained?: number | null;
   /** 1 = ganó SUBE. null mientras no se conozca. */

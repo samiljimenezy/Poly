@@ -1,6 +1,16 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.17.0 «candidata a 1.0.0» (esquema SQLite v10, contrato 1.18.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-15 · **Versión actual:** 0.18.0 (esquema SQLite v10, contrato 1.19.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.18.0 — correcciones con los datos reales del usuario (D45)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Laboratorio con precios REALES de Polymarket (sin suponer 50 ¢), resultado oficial y veredicto «contra el mercado» | ✅ con datos simulados · ⏳ contra Polymarket real en el PC del usuario | `tests/lab.test.ts` |
+| Pronóstico en vivo usa la combinación «POLY + mercado» aprendida | ✅ | `src/services/forecast.ts` |
+| Precio a superar oficial guardado; diferencia Chainlink−Binance con él | ✅ | `src/services/recorder.ts` |
+| RTDS sin bucle de reconexión (silencios seguidos cada vez más espaciados) | ✅ | `tests/live.test.ts` |
+| Capa compartida de consultas (caché corta, peticiones unidas, máx. 4 a la vez) | ✅ | 207 pruebas en verde con la capa activa |
 
 ## Novedades 0.17.0 — Fase 7 «Veredicto» · candidata a 1.0.0 (D44)
 

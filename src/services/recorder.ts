@@ -220,22 +220,23 @@ export class SignalRecorder {
     return { spot, peers: peers.length === 2 ? peers : undefined, futures: this.fut.get(asset)?.series() ?? null };
   }
 
-  private async marketPUp(asset: SigAsset, start: number): Promise<number | null> {
+  private async marketPUp(asset: SigAsset, start: number): Promise<{ p: number | null; ptb: number | null }> {
     const slug = updownSlug(asset, '5m', start);
     try {
       const ev = await this.cache.fetch(`recorder-ev|${slug}`, 60, () => this.ctx.provider.getEventBySlug(slug));
       const w = ev.data ? normalizeUpDownEvent(ev.data as Record<string, unknown>, slug, this.ctx.provider.nowSec()) : null;
-      if (!w?.up_token_id) return null;
+      const ptb = w?.price_to_beat ?? null;
+      if (!w?.up_token_id) return { p: null, ptb };
       const books = (await this.ctx.provider.getBooks([w.up_token_id])) as { bids?: { price: string }[]; asks?: { price: string }[] }[];
       const b = books[0];
       const bid = Math.max(...(b?.bids ?? []).map((l) => Number(l.price)).filter((v) => v > 0 && v < 1), -Infinity);
       const ask = Math.min(...(b?.asks ?? []).map((l) => Number(l.price)).filter((v) => v > 0 && v < 1), Infinity);
       this.ok('polymarket');
-      if (Number.isFinite(bid) && Number.isFinite(ask)) return (bid + ask) / 2;
-      return Number.isFinite(bid) ? bid : Number.isFinite(ask) ? ask : null;
+      if (Number.isFinite(bid) && Number.isFinite(ask)) return { p: (bid + ask) / 2, ptb };
+      return { p: Number.isFinite(bid) ? bid : Number.isFinite(ask) ? ask : null, ptb };
     } catch (e) {
       this.fail('polymarket', e);
-      return null;
+      return { p: null, ptb: null };
     }
   }
 
@@ -286,13 +287,19 @@ export class SignalRecorder {
         const f = inp ? computeFeatures(inp, start, t) : null;
         if (!f) continue;
         const extra = await this.extras(a, t, f.price);
-        const market = await this.marketPUp(a, start);
+        const mk = await this.marketPUp(a, start);
+        const market = mk.p;
+        // Sin canal de Chainlink: la diferencia se mide con el precio a superar OFICIAL (Chainlink) contra el de Binance.
+        if (extra.chainlink_basis_bps === null && mk.ptb && f.ref_price > 0) {
+          extra.chainlink_basis_bps = Math.round((mk.ptb / f.ref_price - 1) * 10000 * 100) / 100;
+          this.basis.set(a, extra.chainlink_basis_bps);
+        }
         const pPre = this.pretrained && inp ? await this.pretrained(a, start, t, inp.spot).catch(() => null) : null;
         let pModel: number | null = null;
         try { pModel = this.forecaster ? this.forecaster(a, start, t, { feature: f, extra, market_p_up: market, p_pretrained: pPre }) : null; } catch { pModel = null; }
         const row: LiveSignalRow = {
           asset: a, slug: updownSlug(a, '5m', start), start, left, t, p_base: f.p_base,
-          x: f.x.map((v) => (Number.isFinite(v) ? Math.round(v * 1e5) / 1e5 : null)), extra, market_p_up: market, p_model: pModel, p_pretrained: pPre,
+          x: f.x.map((v) => (Number.isFinite(v) ? Math.round(v * 1e5) / 1e5 : null)), extra, market_p_up: market, p_model: pModel, p_pretrained: pPre, ptb_official: mk.ptb,
           y: null, official: false, move_bps: null,
         };
         this.ctx.db.run('INSERT OR IGNORE INTO signal_pending(id, data_mode, asset, slug, window_start, seconds_left, created_at_utc, row) VALUES (?,?,?,?,?,?,?,?)', [

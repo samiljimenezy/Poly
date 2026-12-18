@@ -17,14 +17,18 @@ import { brierGain, fitIsotonic, fitLogistic, predictLogistic, score, simulateTr
 import { dayOf, dayStartSec, type HistAsset, type HistorySource, type KlineDay } from '../connectors/binanceHistory';
 import type { LabCheckpointResult, LabConfig, LabJob, LabRunSummary, LabStatus, LabAsset, LiveSignalRow } from '../shared/contracts';
 import { ValidationError } from '../analytics/engine';
-import type { LabDayRows, LabStore } from '../storage/labStore';
+import type { LabDayRows, LabStore, PmWindow } from '../storage/labStore';
+import { normalizeUpDownEvent, updownSlug } from '../connectors/updown';
+import { normalizePriceHistory } from '../connectors/normalize';
+import { logit } from '../analytics/features';
 import { nowIso, type ServiceContext } from './context';
 import { CRYPTO_FEE_RATE_DOCS } from './updown';
 
 export const LAB_ASSETS: LabAsset[] = ['btc', 'eth', 'sol'];
 export const LAB_MIN_DAYS = 14;
 export const LAB_MAX_DAYS = 365;
-export const LAB_DEFAULT: LabConfig = { assets: ['btc'], days: 90, futures: true };
+export const LAB_DEFAULT: LabConfig = { assets: ['btc'], days: 90, futures: true, pm_days: 7 };
+export const LAB_MAX_PM_DAYS = 30;
 /** Aproximado: un día de velas de 1 s comprimido ronda 2–3 MB por moneda; 1 min de futuros, ~0,1 MB. */
 export const LAB_ESTIMATE_MB = { spot: 2.5, futures: 0.1 };
 export const LAB_MODEL_KIND = 'lab-logistic';
@@ -40,6 +44,8 @@ export interface StoredLabModel {
   features_all: string[];
   /** Un modelo por momento (segundos antes del cierre). */
   checkpoints: Record<string, LogisticModel>;
+  /** 0.18.0: combinación con el precio de Polymarket por momento: σ(a + b·logit(POLY) + c·logit(mercado)). */
+  stack?: Record<string, number[]>;
   /** Calibración isotónica por momento, ajustada con las predicciones FUERA de muestra de la prueba hacia delante. */
   calibration?: Record<string, { x: number[]; y: number[] }>;
   /** Filas en vivo (resultado oficial) usadas además de la historia. */
@@ -77,6 +83,7 @@ export class LabService {
       let d = by.get(k);
       if (!d) by.set(k, (d = { v: 1, asset: r.asset, day, simulated: this.simulated, features: [...ALL_FEATURES], has_peers: true, has_futures: true, start: [], left: [], p: [], y: [], move: [], x: [] }));
       d.start.push(r.start); d.left.push(r.left); d.p.push(r.p_base); d.y.push(r.y); d.move.push(r.move_bps ?? 0); d.x.push(r.x);
+      (d as LabDayRows & { m?: (number | null)[] }).m = [...((d as LabDayRows & { m?: (number | null)[] }).m ?? []), r.market_p_up];
     }
     return [...by.values()];
   }
@@ -92,7 +99,9 @@ export class LabService {
     const assets = [...new Set(c.assets)].filter((a) => LAB_ASSETS.includes(a));
     if (!assets.length) throw new ValidationError('Elige al menos una moneda.');
     if (!Number.isInteger(c.days) || c.days < LAB_MIN_DAYS || c.days > LAB_MAX_DAYS) throw new ValidationError(`Los días deben estar entre ${LAB_MIN_DAYS} y ${LAB_MAX_DAYS}: con menos no hay tramos suficientes para entrenar y probar.`);
-    return { assets: LAB_ASSETS.filter((a) => assets.includes(a)), days: c.days, futures: !!c.futures };
+    const pm = c.pm_days ?? LAB_DEFAULT.pm_days!;
+    if (!Number.isInteger(pm) || pm < 0 || pm > LAB_MAX_PM_DAYS) throw new ValidationError(`Los días con precios de Polymarket deben estar entre 0 y ${LAB_MAX_PM_DAYS}.`);
+    return { assets: LAB_ASSETS.filter((a) => assets.includes(a)), days: c.days, futures: !!c.futures, pm_days: Math.min(pm, c.days) };
   }
 
   status(): LabStatus {
@@ -213,12 +222,67 @@ export class LabService {
       this.job.done += c.assets.length - todo.length;
       this.job.message = `${day}: procesado`;
     }
+    // Precios reales de Polymarket de los días más recientes (reanudable por día).
+    const pmN = c.pm_days ?? 0;
+    const pmDates = pmN > 0 ? dates.slice(-pmN) : []; // ojo: slice(-0) devolvería todos
+    if (pmDates.length) {
+      this.job.total += pmDates.length * c.assets.length;
+      for (const a of c.assets) {
+        for (const day of pmDates) {
+          if (this.cancelFlag) { this.job.state = 'cancelado'; this.job.message = 'Cancelado. Lo ya procesado se conserva.'; return; }
+          if (!this.store.readPm(this.simulated, a, day)) {
+            this.job.current = `${a.toUpperCase()} ${day} (precios de Polymarket)`;
+            const r = await this.fetchPmDay(a, day);
+            if (r.ok) this.store.writePm(this.simulated, a, day, r.w);
+            else this.job.skipped.push({ asset: a, day, reason: 'Polymarket no devolvió precios de ese día' });
+          }
+          this.job.done++;
+          this.onProgress(this.job.done, this.job.total);
+        }
+      }
+    }
     this.job.current = null;
     this.job.state = 'analizando';
     this.job.message = 'Entrenando y probando modelos…';
     await this.analyze({ assets: c.assets });
     this.job.state = 'listo';
     this.job.message = 'Listo.';
+  }
+
+  /**
+   * Precios REALES de Polymarket de cada ventana de un día (0.18.0): evento por slug (token de Up, precio a superar
+   * oficial, resultado oficial) e historial de precios del token de Up, en velas de 1 min. Precio en un momento t =
+   * la última vela que TERMINÓ antes de t (sin mirar el futuro). Las ventanas cotizan antes de abrir: se mira desde 10 min antes.
+   */
+  async fetchPmDay(asset: LabAsset, day: string): Promise<{ w: Record<string, PmWindow>; ok: number; fail: number }> {
+    const t0 = dayStartSec(day);
+    const w: Record<string, PmWindow> = {};
+    let ok = 0;
+    let fail = 0;
+    for (let start = t0; start < t0 + 86400; start += WINDOW_SECONDS) {
+      if (this.cancelFlag) break;
+      const slug = updownSlug(asset, '5m', start);
+      try {
+        const ev = await this.ctx.provider.getEventBySlug(slug);
+        const win = ev ? normalizeUpDownEvent(ev as Record<string, unknown>, slug, this.ctx.provider.nowSec()) : null;
+        if (!win?.up_token_id) { fail++; continue; }
+        const pts = normalizePriceHistory((await this.ctx.provider.getPriceHistoryRange(win.up_token_id, start - 600, start + WINDOW_SECONDS, 60)) as Record<string, unknown>).points;
+        const m: Record<string, number | null> = {};
+        for (const left of CHECKPOINTS) {
+          const t = start + WINDOW_SECONDS - left;
+          const ok2 = pts.filter((p) => p.t + Math.max(60, p.resolution_seconds || 60) <= t);
+          const last = ok2[ok2.length - 1];
+          m[String(left)] = last && last.price > 0 && last.price < 1 ? last.price : null;
+        }
+        w[String(start)] = { m, ptb: win.price_to_beat ?? null, y: win.winner ? (win.winner === 'Up' ? 1 : 0) : null };
+        ok++;
+      } catch {
+        fail++;
+        if (fail >= 30 && ok === 0) throw new Error('No se pudo consultar a Polymarket (sin conexión o bloqueado).');
+      }
+      if ((ok + fail) % 24 === 0) await yieldNow();
+    }
+    return { w, ok, fail };
   }
 
   /** Filas de aprendizaje de todas las ventanas que EMPIEZAN en ese día. */
@@ -268,6 +332,10 @@ export class LabService {
     files.push(...live);
     const liveCount = live.reduce((n, d) => n + d.y.length, 0);
     const calibration: Record<string, { x: number[]; y: number[] }> = {};
+    const stack: Record<string, number[]> = {};
+    let marketRows = 0;
+    let officialN = 0;
+    let officialSame = 0;
     const results: LabCheckpointResult[] = [];
     const finalModels: Record<string, LogisticModel> = {};
     let edgeCases = 0;
@@ -279,12 +347,22 @@ export class LabService {
       const P: number[] = [];
       const F: number[] = [];
       const M: number[] = [];
+      const MK: number[] = []; // precio real de Up en Polymarket (NaN si no hay)
+      const ST: number[] = [];
       for (const f of files) {
         const fold = foldOf(f.day);
+        const pmw = this.store.readPm(this.simulated, f.asset, f.day);
+        const fm2 = (f as LabDayRows & { m?: (number | null)[] }).m;
         for (let i = 0; i < f.left.length; i++) {
           if (f.left[i] !== left) continue;
           X.push(f.x[i]!.map((v) => (v === null ? NaN : v)));
-          Y.push(f.y[i]!);
+          const pw = pmw?.[String(f.start[i])];
+          // Resultado OFICIAL de Polymarket cuando se conoce; si no, el reconstruido con Binance.
+          if (pw?.y !== null && pw?.y !== undefined && left === 300) { officialN++; if (pw.y === f.y[i]) officialSame++; }
+          Y.push(pw?.y ?? f.y[i]!);
+          const mv = fm2?.[i] ?? pw?.m[String(left)] ?? null;
+          MK.push(mv === null || mv === undefined ? NaN : mv);
+          ST.push(f.start[i]!);
           P.push(f.p[i]!);
           F.push(fold);
           M.push(f.move[i]!);
@@ -300,7 +378,8 @@ export class LabService {
       const pb: number[] = [];
       const yy: number[] = [];
       const mom: number[] = [];
-      const price: number[] = [];
+      const mm: number[] = [];
+      const ts: number[] = [];
       let dropped = 0;
       for (let fold = 1; fold < nFolds; fold++) {
         const tr: number[][] = [];
@@ -316,7 +395,8 @@ export class LabService {
           yy.push(Y[k]!);
           const r60 = X[k]![ALL_FEATURES.indexOf('z_ret_60')]!;
           mom.push(Number.isFinite(r60) ? (r60 >= 0 ? 1 : 0) : 1);
-          price.push(left === 300 ? 0.5 : P[k]!);
+          mm.push(MK[k]!);
+          ts.push(ST[k]!);
         }
         await yieldNow();
       }
@@ -329,6 +409,41 @@ export class LabService {
       if (fm && pm.length >= 500) calibration[String(left)] = fitIsotonic(pm, yy);
       await yieldNow();
       const g = brierGain(pb, pm, yy);
+      // ── Contra el precio REAL de Polymarket (sólo filas con precio) ──
+      const iM = mm.map((v, i) => i).filter((i) => Number.isFinite(mm[i]!) && mm[i]! > 0 && mm[i]! < 1).sort((a, b) => ts[a]! - ts[b]!);
+      let market: LabCheckpointResult['market'] = null;
+      let vsZ: number | null = null;
+      let stackZ: number | null = null;
+      let stackHold = 0;
+      let simModel: LabCheckpointResult['sim_model'] = { trades: 0, wins: 0, roi: 0, roi_ci: 0, pnl: 0, price_note: 'sin precios reales de Polymarket para estas ventanas' };
+      let simStack: LabCheckpointResult['sim_stack'] = null;
+      if (iM.length >= 50) {
+        const yM = iM.map((i) => yy[i]!);
+        const pM = iM.map((i) => pm[i]!);
+        const mM = iM.map((i) => mm[i]!);
+        marketRows = Math.max(marketRows, iM.length);
+        market = score(mM, yM);
+        vsZ = brierGain(mM, pM, yM).z;
+        const note = 'precio real de Polymarket en ese momento (precio medio, sin recorrer el libro: aproximado)';
+        simModel = simulateTrades(pM, mM, yM, CRYPTO_FEE_RATE_DOCS, minEdge, note);
+        // «POLY + mercado»: se aprende con el 60 % más antiguo y se prueba en el 40 % más reciente.
+        const cut = Math.floor(iM.length * 0.6);
+        const Z = iM.map((i) => [logit(pm[i]!), logit(mm[i]!)]);
+        if (cut >= 30 && iM.length - cut >= 20) {
+          const st = fitLogistic(Z.slice(0, cut), yM.slice(0, cut), ['poly', 'mercado'], 1);
+          const pS = Z.slice(cut).map((z) => predictLogistic(st, z));
+          stackZ = brierGain(mM.slice(cut), pS, yM.slice(cut)).z;
+          stackHold = pS.length;
+          simStack = simulateTrades(pS, mM.slice(cut), yM.slice(cut), CRYPTO_FEE_RATE_DOCS, minEdge, note);
+        }
+        // Pesos finales para el vivo: σ(a + b·logit(POLY) + c·logit(mercado)).
+        if (iM.length >= 100) {
+          const all = fitLogistic(Z, yM, ['poly', 'mercado'], 1);
+          const b1 = all.beta[1]! / all.std[0]!;
+          const b2 = all.beta[2]! / all.std[1]!;
+          stack[String(left)] = [all.beta[0]! - b1 * all.mean[0]! - b2 * all.mean[1]!, b1, b2];
+        }
+      }
       results.push({
         seconds_left: left,
         test_rows: yy.length,
@@ -339,7 +454,12 @@ export class LabService {
         momentum_accuracy: yy.length ? mom.filter((v, i) => v === yy[i]).length / yy.length : 0,
         gain: g.gain,
         gain_z: g.z,
-        sim_model: simulateTrades(pm, price, yy, CRYPTO_FEE_RATE_DOCS, minEdge, left === 300 ? 'precio supuesto 50 ¢ al abrir' : 'precio supuesto = probabilidad del modelo base'),
+        sim_model: simModel,
+        market,
+        vs_market_z: vsZ,
+        stack_vs_market_z: stackZ,
+        stack_holdout: stackHold,
+        sim_stack: simStack,
         features: feats.map((f) => f.name),
         top_features: fm
           ? fm.features.map((f, j) => ({ feature: f, label: FEATURE_LABEL[f as FeatureName] ?? f, weight: fm.beta[j + 1]! })).sort((a, b) => Math.abs(b.weight) - Math.abs(a.weight)).slice(0, 5)
@@ -350,7 +470,8 @@ export class LabService {
     const notes = [
       'Resultado reconstruido con precios de Binance; Polymarket resuelve con Chainlink (casi siempre coinciden).',
       `${edgeCases} de ${totalWindows} ventanas (${totalWindows ? ((edgeCases / totalWindows) * 100).toFixed(1) : '0'} %) cerraron a menos de ${EDGE_CASE_BPS} pb del precio a superar: ahí la fuente puede cambiar el resultado.`,
-      'Ganancias simuladas a precios SUPUESTOS (no hay libro histórico de Polymarket): son aproximadas.',
+      marketRows ? `Comparación contra Polymarket con ${marketRows} ventanas con su precio real (historial público de precios en velas de 1 min; compras al precio medio, sin recorrer el libro: aproximadas).` : 'Sin precios reales de Polymarket: no se simulan ganancias (antes se suponía 50 ¢ al abrir, y eso no es real: las ventanas cotizan antes de abrir).',
+      officialN ? `El resultado reconstruido con Binance coincide con el OFICIAL de Polymarket en ${officialSame} de ${officialN} ventanas (${((officialSame / officialN) * 100).toFixed(1)} %); donde se conoce, se usa el oficial.` : 'Resultado reconstruido con Binance (sin resultado oficial para comparar).',
       `Comisión usada: ${CRYPTO_FEE_RATE_DOCS} × precio × (1 − precio) por participación.`,
     ];
     if (liveCount) notes.push(`Incluye ${liveCount} filas grabadas en vivo con el resultado oficial de Polymarket (sustituyen a la historia de esos días).`);
@@ -359,7 +480,7 @@ export class LabService {
     let modelId: string | null = null;
     if (Object.keys(finalModels).length) {
       modelId = this.ctx.newId();
-      const params: StoredLabModel = { version: 1, features_all: [...ALL_FEATURES], checkpoints: finalModels, calibration, live_rows: liveCount, trained_from: allDays[0]!, trained_to: allDays[allDays.length - 1]!, assets };
+      const params: StoredLabModel = { version: 1, features_all: [...ALL_FEATURES], checkpoints: finalModels, calibration, stack, live_rows: liveCount, trained_from: allDays[0]!, trained_to: allDays[allDays.length - 1]!, assets };
       this.ctx.db.tx(() => {
         this.ctx.db.run('UPDATE models SET active = 0 WHERE kind = ? AND data_mode = ?', [LAB_MODEL_KIND, this.dataMode]);
         this.ctx.db.run('INSERT INTO models(id, kind, data_mode, created_at_utc, trained_from, trained_to, rows, params, metrics, active, source) VALUES (?,?,?,?,?,?,?,?,?,1,?)', [
@@ -370,6 +491,7 @@ export class LabService {
     const summary: LabRunSummary = {
       id, created_at_utc: nowIso(this.ctx), data_mode: this.dataMode, assets, first_day: allDays[0]!, last_day: allDays[allDays.length - 1]!, days: allDays.length, folds: nFolds,
       min_edge: minEdge, fee_rate: CRYPTO_FEE_RATE_DOCS, verdict: v.verdict, verdict_text: v.text, checkpoints: results, model_id: modelId, notes,
+      market_windows: marketRows, official_match: officialN ? { n: officialN, same: officialSame } : null,
     };
     this.ctx.db.run('INSERT INTO lab_runs(id, created_at_utc, data_mode, config, verdict, summary, app_version) VALUES (?,?,?,?,?,?,?)', [
       id, summary.created_at_utc, this.dataMode, JSON.stringify({ assets, min_edge: minEdge }), v.verdict, JSON.stringify(summary), this.ctx.appVersion,
@@ -411,18 +533,29 @@ export class LabService {
   }
 }
 
-/** Veredicto honesto: verde sólo si mejora con claridad (z ≥ 2) en varios momentos y alguna compra simulada gana con margen. */
+/**
+ * Veredicto honesto (0.18.0): la pregunta es si POLY añade algo AL PRECIO DE POLYMARKET, no al modelo base.
+ * Verde: «POLY + mercado» acierta mejor que el mercado solo (z ≥ 2) en ≥ 2 momentos, en la parte más reciente que no
+ * vio, y alguna compra simulada al precio real gana con margen. Rojo: no mejora al mercado en ningún momento y las
+ * compras al precio real pierden. Gris: sin precios reales suficientes o sin conclusión.
+ */
 export function verdictOf(rs: LabCheckpointResult[]): { verdict: 'verde' | 'rojo' | 'gris'; text: string } {
-  const better = rs.filter((r) => r.gain_z >= 2).length;
-  const worse = rs.filter((r) => r.gain_z <= -2).length;
-  const sims = rs.filter((r) => r.sim_model.trades >= 100);
-  const winning = sims.filter((r) => r.sim_model.roi - r.sim_model.roi_ci > 0);
-  const losing = sims.length > 0 && sims.every((r) => r.sim_model.roi + r.sim_model.roi_ci < 0);
-  if (better >= 3 && worse === 0 && winning.length > 0) {
-    return { verdict: 'verde', text: `El modelo que aprende predice mejor que el modelo base en ${better} de ${rs.length} momentos, en días que no vio, y la compra simulada gana con margen en ${winning.map((r) => `${r.seconds_left} s`).join(', ')}. Falta confirmarlo en vivo contra el precio real de Polymarket.` };
+  const withM = rs.filter((r) => r.market && r.market.n >= 300);
+  if (!withM.length) {
+    const better = rs.filter((r) => r.gain_z >= 2).length;
+    return { verdict: 'gris', text: `Sin precios reales de Polymarket suficientes para compararse con el mercado (descarga con «días con precios de Polymarket» > 0). Contra el modelo base: mejora con claridad en ${better} de ${rs.length} momentos.` };
   }
-  if (worse >= 3 || (better === 0 && losing)) {
-    return { verdict: 'rojo', text: `El modelo que aprende no mejora al modelo base${worse ? ` (empeora en ${worse} momentos)` : ''} y las compras simuladas pierden. Con estas señales no hay ventaja demostrada.` };
+  const stackBetter = withM.filter((r) => (r.stack_vs_market_z ?? 0) >= 2);
+  const stackAny = withM.filter((r) => (r.stack_vs_market_z ?? 0) >= 1);
+  const sims = withM.flatMap((r) => [r.sim_stack, r.sim_model]).filter((x): x is NonNullable<typeof x> => !!x && x.trades >= 50);
+  const winning = sims.filter((x) => x.roi - x.roi_ci > 0);
+  const losing = sims.length > 0 && sims.every((x) => x.roi + x.roi_ci < 0);
+  const mAcc = withM.map((r) => `${r.seconds_left} s: POLY ${(r.model.accuracy * 100).toFixed(1)} % / Polymarket ${(r.market!.accuracy * 100).toFixed(1)} %`).join('; ');
+  if (stackBetter.length >= 2 && winning.length) {
+    return { verdict: 'verde', text: `POLY añade información al precio de Polymarket en ${stackBetter.length} momentos (en la parte más reciente que no vio) y alguna compra al precio real gana con margen. Aciertos — ${mAcc}. Falta confirmarlo en vivo.` };
   }
-  return { verdict: 'gris', text: `Sin conclusión: mejora con claridad en ${better} de ${rs.length} momentos${worse ? ` y empeora en ${worse}` : ''}, y ${winning.length ? 'alguna' : 'ninguna'} compra simulada gana con margen. Más días de historia o el vivo pueden aclararlo.` };
+  if (!stackAny.length && (losing || withM.every((r) => (r.vs_market_z ?? 0) <= -2))) {
+    return { verdict: 'rojo', text: `El precio de Polymarket ya sabe lo que ve POLY (o más): combinarlos no mejora al mercado y comprar contra él pierde. Aciertos — ${mAcc}.` };
+  }
+  return { verdict: 'gris', text: `Sin conclusión contra el mercado: POLY mejora al precio en ${stackBetter.length} de ${withM.length} momentos con precio real. Aciertos — ${mAcc}. Hacen falta más días con precios de Polymarket o más datos en vivo.` };
 }

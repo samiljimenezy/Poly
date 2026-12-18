@@ -26,6 +26,8 @@ export interface LabDayRows {
   c10?: number[];
 }
 
+export interface PmWindow { m: Record<string, number | null>; ptb: number | null; y: 0 | 1 | null }
+
 export class LabStore {
   constructor(private root: string) {}
 
@@ -58,6 +60,21 @@ export class LabStore {
     const d = this.dir(simulated, asset);
     if (!fs.existsSync(d)) return [];
     return fs.readdirSync(d).filter((f) => /^\d{4}-\d{2}-\d{2}\.json\.gz$/.test(f)).map((f) => f.slice(0, 10)).sort();
+  }
+
+  /** Precios reales de Polymarket por ventana (0.18.0): {inicio: {m: {segundos_al_cierre: precio Up}, ptb, y}}. */
+  writePm(simulated: boolean, asset: string, day: string, w: Record<string, PmWindow>) {
+    const d = path.join(this.dir(simulated), 'pm', asset);
+    fs.mkdirSync(d, { recursive: true });
+    const f = path.join(d, `${day}.json.gz`);
+    fs.writeFileSync(`${f}.tmp`, zlib.gzipSync(Buffer.from(JSON.stringify({ v: 1, w }))));
+    fs.renameSync(`${f}.tmp`, f);
+  }
+
+  readPm(simulated: boolean, asset: string, day: string): Record<string, PmWindow> | null {
+    const f = path.join(this.dir(simulated), 'pm', asset, `${day}.json.gz`);
+    if (!fs.existsSync(f)) return null;
+    try { const r = JSON.parse(zlib.gunzipSync(fs.readFileSync(f)).toString('utf8')) as { v: number; w: Record<string, PmWindow> }; return r.v === 1 ? r.w : null; } catch { return null; }
   }
 
   /** Filas grabadas en vivo (ya con resultado), por moneda y día de inicio de ventana. */

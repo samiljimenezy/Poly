@@ -30,6 +30,7 @@ import { LabStore } from '../storage/labStore';
 import { LabService } from './lab';
 import { SimulatedSignalSource, type LiquidationFeed, type SignalSource } from '../connectors/signals';
 import { SignalRecorder } from './recorder';
+import { shareProvider } from '../connectors/shared';
 import { ForecastService } from './forecast';
 import { PretrainedService } from './pretrained';
 import { TournamentService } from './tournament';
@@ -63,7 +64,7 @@ export interface CoreOptions {
 export function createCore(o: CoreOptions) {
   const ctx: ServiceContext = {
     db: o.db,
-    provider: o.provider,
+    provider: shareProvider(o.provider),
     appVersion: o.appVersion,
     now: o.now ?? (() => new Date()),
     log: (level, msg) => { o.log?.(level, msg); if (level === 'error') countError(ctx); },
@@ -270,7 +271,7 @@ export function createCore(o: CoreOptions) {
       return { ...fw, pilot: { ...pl, synced: pl.synced + pilot.sync() }, recorder: rc, tournament: tn };
     },
     setProvider(p: MarketProvider) {
-      ctx.provider = p;
+      ctx.provider = shareProvider(p);
       markets.lastViews.clear();
     },
     async dispatch(method: string, args: unknown) {

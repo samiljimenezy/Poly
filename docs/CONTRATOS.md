@@ -1,6 +1,6 @@
-# Contratos de datos — versión 1.18.0
+# Contratos de datos — versión 1.19.0
 
-Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.18.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
+Fuente de verdad en código: `src/shared/contracts.ts` (`CONTRACT_VERSION = '1.19.0'`), `src/connectors/updown.ts` y `src/backtest/engine.ts`. Cualquier cambio de forma sube la versión aquí y en el código **antes** de tocar productores o consumidores.
 
 ## Reglas generales
 
@@ -300,3 +300,8 @@ JSON del historial: `{ format: 'poly-pilot-history', version: 1, app_version, so
 ## Veredicto (1.18.0)
 - `VerdictReport { data_mode, generated_at_utc, app_version, state: pendiente|verde|rojo|gris, headline, text, criteria: VerdictCriterion[], live, lab, best_pilot, recommendation: { action: pronostico|observacion|esperar, text }, error_days }`.
 - `VerdictCriterion { key, label, ok, detail, progress (0–1) }`.
+
+## Contra el precio real de Polymarket (1.19.0)
+- `LabConfig.pm_days?` (0–30). `LabCheckpointResult` añade `market`, `vs_market_z`, `stack_vs_market_z`, `stack_holdout`, `sim_stack`; `sim_model` usa el precio real (o 0 compras si no hay). `LabRunSummary` añade `market_windows`, `official_match`.
+- `StoredLabModel.stack` (por momento: `[a, b, c]` de σ(a + b·logit(POLY) + c·logit(mercado))).
+- `LiveSignalRow.ptb_official?`. Archivos `<datos>/lab/<modo>/pm/<moneda>/<día>.json.gz`: `{ v: 1, w: { <inicio>: { m: { <s_al_cierre>: precio_Up | null }, ptb, y } } }`.

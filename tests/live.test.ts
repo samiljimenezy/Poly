@@ -230,3 +230,19 @@ describe('mercado en vivo (como en Polymarket)', () => {
     expect(c.ctx.db.raw.export().length).toBe(before);
   });
 });
+
+describe('RTDS sin datos (0.18.0)', () => {
+  it('un canal que nunca envía datos se reintenta cada vez más espaciado, no en bucle', () => {
+    const tm = timers();
+    FakeWs.all = [];
+    const feed = new RtdsPriceFeed({ WebSocket: FakeWs as never, ...tm });
+    for (let i = 0; i < 12 * 30; i++) { // 30 min mirando, sin un solo dato
+      feed.want('btc');
+      if (FakeWs.last && FakeWs.last.readyState === 0) FakeWs.last.open();
+      tm.advance(5000);
+    }
+    // Antes: una reconexión cada ~8 s (≈ 225 en 30 min). Ahora: unas pocas.
+    expect(FakeWs.all.length).toBeLessThan(12);
+    expect(feed.status().error).toMatch(/no envía datos/);
+  });
+});

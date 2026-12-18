@@ -78,9 +78,10 @@ export class ForecastService {
     let pModel: number | null = null;
     let pPoly = f.p_base;
     let reasons: { label: string; pts: number }[] = [];
+    let cp: number | null = null;
     if (m) {
       const keys = Object.keys(m.params.checkpoints).map(Number);
-      const cp = keys.reduce((a, b) => (Math.abs(b - left) < Math.abs(a - left) ? b : a), keys[0]!);
+      cp = keys.reduce((a, b) => (Math.abs(b - left) < Math.abs(a - left) ? b : a), keys[0]!);
       const lm = m.params.checkpoints[String(cp)]!;
       const xs = lm.features.map((name) => f.x[ALL_FEATURES.indexOf(name as FeatureName)]!);
       lm.features.forEach((name, i) => { if (!Number.isFinite(xs[i]!)) missing.push(FEATURE_LABEL[name as FeatureName] ?? name); });
@@ -94,7 +95,10 @@ export class ForecastService {
     if (this.pretrained) pPoly = this.pretrained.combine(pPoly, pPre);
     if (calendar) pPoly = sigmoid(logit(pPoly) / CALENDAR_WIDEN);
     const b = this.blend(m?.id ?? null);
-    const pFinal = market !== null ? blend(pPoly, market, b.w) : pPoly;
+    // 0.18.0: si el Laboratorio aprendió cómo combinar a POLY con el precio REAL de Polymarket, se usa eso.
+    const st = cp !== null ? m?.params.stack?.[String(cp)] : undefined;
+    const stacked = st && market !== null && pModel !== null ? sigmoid(st[0]! + st[1]! * logit(pPoly) + st[2]! * logit(market)) : null;
+    const pFinal = stacked ?? (market !== null ? blend(pPoly, market, b.w) : pPoly);
     const side: 'Up' | 'Down' = pPoly >= 0.5 ? 'Up' : 'Down';
     const lead = market !== null ? ((side === 'Up' ? pPoly - market : market - pPoly) * 100) : null;
     const tauEff = effectiveSeconds(left, TWAP_SECONDS);
@@ -105,7 +109,7 @@ export class ForecastService {
       data_mode: this.dataMode,
       asset, slug: updownSlug(asset, '5m', start), start, t, seconds_left: left,
       p_base: f.p_base, p_model: pModel, p_poly: pPoly, p_market: market,
-      weight_poly: market !== null ? b.w : 1, weight_source: b.source,
+      weight_poly: stacked !== null ? Math.abs(st![1]!) / (Math.abs(st![1]!) + Math.abs(st![2]!) || 1) : market !== null ? b.w : 1, weight_source: stacked !== null ? 'datos' : b.source,
       p_final: pFinal, side, lead_pts: lead === null ? null : Math.round(lead * 10) / 10,
       reasons, price: f.price, ref_price: f.ref_price,
       expected_price: f.ref_price * Math.exp(z * sd), band: f.ref_price * sd,

@@ -143,7 +143,7 @@ export const schemas = {
   'pilot.export': z.object({ format: z.enum(['csv', 'json']) }),
   'paper.view': z.undefined().optional(),
   'lab.status': z.undefined().optional(),
-  'lab.start': z.object({ assets: z.array(z.enum(['btc', 'eth', 'sol'])).min(1).max(3), days: z.number().int().min(14).max(365), futures: z.boolean() }).strict(),
+  'lab.start': z.object({ assets: z.array(z.enum(['btc', 'eth', 'sol'])).min(1).max(3), days: z.number().int().min(14).max(365), futures: z.boolean(), pm_days: z.number().int().min(0).max(30).optional() }).strict(),
   'lab.cancel': z.undefined().optional(),
   'lab.analyze': z.object({ assets: z.array(z.enum(['btc', 'eth', 'sol'])).max(3).optional(), min_edge: z.number().min(0).max(0.3).optional() }).strict().optional(),
   'lab.runs': z.object({ limit: z.number().int().min(1).max(100).optional() }).optional(),

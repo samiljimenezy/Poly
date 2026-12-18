@@ -133,12 +133,17 @@ describe('modelo que aprende y métricas', () => {
     expect(t.roi).toBeCloseTo((1 - 0.5175) / 0.5175, 3);
   });
 
-  it('el veredicto sólo es verde con mejora clara y compras simuladas que ganan', () => {
-    const base = { n: 1, accuracy: 0.5, accuracy_ci: 0, brier: 0.25, logloss: 0.69, buckets: [] };
-    const mk = (z: number, roi: number, ci: number) => ({ seconds_left: 60, test_rows: 1000, dropped_rows: 0, up_share: 0.5, base, model: base, momentum_accuracy: 0.5, gain: 0.001, gain_z: z, sim_model: { trades: 200, wins: 100, roi, roi_ci: ci, pnl: 0, price_note: '' }, features: [], top_features: [] });
-    expect(verdictOf([mk(3, 0.05, 0.02), mk(3, 0, 0.1), mk(2.5, 0, 0.1)]).verdict).toBe('verde');
-    expect(verdictOf([mk(0.5, -0.05, 0.02), mk(0, -0.06, 0.02)]).verdict).toBe('rojo');
-    expect(verdictOf([mk(1, 0.01, 0.05)]).verdict).toBe('gris');
+  it('el veredicto se mide contra el precio REAL de Polymarket', () => {
+    const sc = (acc: number) => ({ n: 1000, accuracy: acc, accuracy_ci: 0, brier: 0.2, logloss: 0.6, buckets: [] });
+    const sim = (roi: number, ci: number) => ({ trades: 200, wins: 100, roi, roi_ci: ci, pnl: 0, price_note: '' });
+    const mk = (stackZ: number | null, s: ReturnType<typeof sim> | null, market = true, vsZ = 0) => ({ seconds_left: 60, test_rows: 1000, dropped_rows: 0, up_share: 0.5, base: sc(0.5), model: sc(0.55), momentum_accuracy: 0.5, gain: 0.001, gain_z: 3, sim_model: sim(0, 1), market: market ? sc(0.6) : null, vs_market_z: vsZ, stack_vs_market_z: stackZ, stack_holdout: 400, sim_stack: s, features: [], top_features: [] });
+    expect(verdictOf([mk(3, sim(0.05, 0.02)), mk(2.5, null)]).verdict).toBe('verde');
+    expect(verdictOf([mk(0.2, sim(-0.05, 0.02), true, -3), mk(-1, sim(-0.06, 0.02), true, -3)]).verdict).toBe('rojo');
+    expect(verdictOf([mk(1.5, sim(0.01, 0.05))]).verdict).toBe('gris');
+    // Sin precios reales: nunca verde, aunque mejore al modelo base.
+    const v = verdictOf([mk(null, null, false), mk(null, null, false)]);
+    expect(v.verdict).toBe('gris');
+    expect(v.text).toMatch(/Sin precios reales de Polymarket/);
   });
 });
 
@@ -149,7 +154,7 @@ describe('Laboratorio completo con historia simulada', () => {
     const core = createCore({ db, provider: new FixtureProvider(), appVersion: 'test', labDir: dir });
     expect(schemas['lab.start'].safeParse({ assets: ['btc'], days: 13, futures: false }).success).toBe(false);
     expect(schemas['lab.start'].safeParse({ assets: ['doge'], days: 20, futures: false }).success).toBe(false);
-    const st = core.lab.start({ assets: ['btc', 'eth'], days: 14, futures: true });
+    const st = core.lab.start({ assets: ['btc', 'eth'], days: 14, futures: true, pm_days: 0 });
     expect(st.data_mode).toBe('simulado');
     await core.lab.idle();
     const done = core.lab.status();
@@ -169,12 +174,31 @@ describe('Laboratorio completo con historia simulada', () => {
     expect(core.lab.activeModel()!.params.checkpoints['60']).toBeTruthy();
     expect(core.lab.exportCsv(run.id).split('\n')).toHaveLength(7);
     // Reanudar: no se vuelve a descargar nada.
-    core.lab.start({ assets: ['btc', 'eth'], days: 14, futures: true });
+    core.lab.start({ assets: ['btc', 'eth'], days: 14, futures: true, pm_days: 0 });
     await core.lab.idle();
     expect(core.lab.status().job.bytes_downloaded).toBe(0);
     expect(core.lab.runs().length).toBe(2);
     fs.rmSync(dir, { recursive: true, force: true });
   }, 120_000);
+
+  it('baja los precios reales de Polymarket de los días recientes y se compara con el mercado (sin suponer 50 ¢)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'poly-labpm-'));
+    const core = createCore({ db: await Db.open({ filePath: null }), provider: new FixtureProvider(), appVersion: 'test', labDir: dir });
+    expect(() => core.lab.validate({ assets: ['btc'], days: 14, futures: false, pm_days: 31 })).toThrow(/entre 0 y 30/);
+    core.lab.start({ assets: ['btc'], days: 14, futures: false, pm_days: 2 });
+    await core.lab.idle();
+    const run = core.lab.status().last_run!;
+    expect(core.lab.status().job.state).toBe('listo');
+    expect(run.market_windows).toBeGreaterThan(200);
+    const c = run.checkpoints.find((x) => x.seconds_left === 60)!;
+    expect(c.market).not.toBeNull();
+    expect(c.vs_market_z).not.toBeNull();
+    expect(c.sim_model.price_note).toMatch(/precio real de Polymarket/);
+    expect(run.notes.join(' ')).toMatch(/Comparación contra Polymarket/);
+    expect(run.notes.join(' ')).not.toMatch(/50 ¢ al abrir\b(?!, y eso no es real)/);
+    expect(run.official_match!.n).toBeGreaterThan(0);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }, 180_000);
 
   it('el día de hoy no está publicado (como en Binance) y la fuente simulada es determinista', async () => {
     const s = new SimulatedHistorySource();

@@ -123,6 +123,7 @@ export class RtdsPriceFeed implements PriceFeed {
       ws.onopen = () => {
         this.error = null;
         this.retryMs = 2000;
+        this.openedAt = this.o.now();
         this.lastData = this.lastData ?? this.o.now();
         this.subscribe([...this.wanted]);
         this.pingTimer = this.o.setInterval(() => this.heartbeat(), 5000);
@@ -153,9 +154,13 @@ export class RtdsPriceFeed implements PriceFeed {
       this.teardown();
       return;
     }
-    if (this.lastData !== null && now - this.lastData > STALL_MS) {
-      this.o.log?.('RTDS sin datos 45 s: reconectando');
-      this.error = 'el canal en vivo de Polymarket dejó de enviar datos; reconectando';
+    // 0.18.0: el silencio se mide desde el último dato O desde que se abrió esta conexión (antes, tras reconectar,
+    // el dato viejo hacía cerrar la conexión nueva a los 5 s, en bucle). Los silencios seguidos espacian los reintentos.
+    const since = Math.max(this.lastData ?? 0, this.openedAt);
+    if (this.openedAt && now - since > STALL_MS) {
+      this.stalls++;
+      if ((this.stalls & (this.stalls - 1)) === 0) this.o.log?.(`RTDS sin datos 45 s (${this.stalls} seguidas): reintento en ${Math.round(this.stallWait() / 1000)} s`);
+      this.error = 'el canal público de precios de Polymarket no envía datos (puede estar cerrado); se reintenta cada vez más espaciado';
       this.ws?.close();
       return;
     }
@@ -168,6 +173,7 @@ export class RtdsPriceFeed implements PriceFeed {
     const asset = (Object.keys(CHAINLINK_SYMBOL).find((a) => CHAINLINK_SYMBOL[a] === m.symbol || BINANCE_SYMBOL[a] === m.symbol)) as UpDownAsset | undefined;
     if (!asset) return;
     this.lastData = this.o.now();
+    this.stalls = 0;
     const arr = this.data.get(asset) ?? [];
     arr.push({ ...m.tick, source: m.source });
     if (arr.length > 1 && arr[arr.length - 2]!.t_ms > m.tick.t_ms) arr.sort((a, b) => a.t_ms - b.t_ms);
@@ -176,7 +182,13 @@ export class RtdsPriceFeed implements PriceFeed {
     this.data.set(asset, arr);
   }
 
+  private stalls = 0;
+  private openedAt = 0;
+  /** Espera tras silencios seguidos: el primero reconecta enseguida; luego 45 s, 90 s, 3 min… hasta 10 min. */
+  private stallWait() { return this.stalls <= 1 ? this.retryMs : Math.min(STALL_MS * 2 ** (this.stalls - 2), 600_000); }
+
   private teardown() {
+    this.openedAt = 0;
     if (this.pingTimer) this.o.clearInterval(this.pingTimer);
     this.pingTimer = null;
     const ws = this.ws;
@@ -191,7 +203,7 @@ export class RtdsPriceFeed implements PriceFeed {
     this.teardown();
     if (this.closed || this.reconnecting || !this.wanted.size) return;
     this.reconnecting = true;
-    const wait = this.retryMs;
+    const wait = this.stalls ? this.stallWait() : this.retryMs;
     this.retryMs = Math.min(this.retryMs * 2, 30_000);
     this.o.setTimeout(() => {
       this.reconnecting = false;

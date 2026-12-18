@@ -3,6 +3,7 @@
  * No compra nada (ni con dinero ficticio). Cada medición («corrida») guarda su configuración y la versión del modelo;
  * cambiar cualquier cosa exige empezar otra, para no mezclar reglas distintas en los mismos resultados.
  */
+import { freshOf } from '../connectors/shared';
 import Decimal from 'decimal.js';
 import { agitation, summarize, type MeasureRow, type MeasureSummary } from '../analytics/measure';
 import { round5, walkAsks } from '../analytics/engine';
@@ -162,7 +163,7 @@ export class MeasureService {
         ...top(e.bookUp, 'bids'), ...top(e.bookUp, 'asks'), ...top(e.bookDown, 'bids'), ...top(e.bookDown, 'asks'),
         unitCost(e.bookUp, stake, fee), unitCost(e.bookDown, stake, fee)],
     );
-    const provider = this.ctx.provider;
+    const provider = freshOf(this.ctx.provider); // la lectura tras la demora debe ser nueva, no reutilizada
     const job = (async () => {
       try {
         await this.sleep(delay_ms);

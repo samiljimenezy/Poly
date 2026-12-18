@@ -23,7 +23,7 @@ describe('pronóstico 5 min', () => {
     core.forward.setConfig({ ...core.forward.config(), enabled: false, pairs: [] });
     const none = await core.forecast.now('btc');
     expect(none.ok).toBe(false); // aún sin la hora de precios del recolector
-    core.lab.start({ assets: ['btc'], days: 14, futures: false });
+    core.lab.start({ assets: ['btc'], days: 14, futures: false, pm_days: 0 });
     await core.lab.idle();
     await core.recorder.tick();
     const f = await core.forecast.now('btc');
