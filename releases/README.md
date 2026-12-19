@@ -2,7 +2,12 @@
 
 **Desde la 0.7.0** el instalador completo está en [GitHub Releases](https://github.com/samiljimenezy/Poly/releases), sin partir. Aquí sólo quedan las notas y la huella.
 
-## POLY 0.18.0 (`releases/0.18.0/`) · última
+## POLY 0.19.0 (`releases/0.19.0/`) · última
+
+Windows: descarga `POLY-Setup-0.19.0.exe.part1`, `.part2` y `UNIR.cmd` en una misma carpeta y haz doble clic en `UNIR.cmd`. SHA-256 esperado: `54bcf10cf1de10188c2a649f73c1baed92c26abe02ed05210dcff895aa410e47`.
+Servidor Linux arm64 (Oracle Cloud): no se baja a mano; lo instala `tools/servidor/poly-servidor.sh` (ver `docs/SERVIDOR.md`). SHA-256 del paquete: `5ff72d3e997f2c7d24ba11b1e1459ece061872cac69b6a0c8781197e579547ed`. Huellas de todo en `SHA256SUMS`.
+
+## POLY 0.18.0 (`releases/0.18.0/`)
 
 Partida en dos: descarga `POLY-Setup-0.18.0.exe.part1`, `.part2`, `UNIR.cmd` y `SHA256SUMS.txt` en una misma carpeta y haz doble clic en `UNIR.cmd`. SHA-256 esperado: `78f5b101ae9e0819a89956eba3f6fab8c76d54ae561e27c7067d11b37a762d88`. Notas en `releases/0.18.0/NOTAS-RELEASE.md`.
 

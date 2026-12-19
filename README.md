@@ -15,6 +15,17 @@ Analizador **personal** de mercados de Polymarket para Windows. Sólo lectura: c
 
 **Tus datos** están en `%APPDATA%\POLY\` (`poly.sqlite`, `backups\`, `logs\`), fuera de la instalación. Desinstalar no los borra.
 
+## POLY 24/7 en un servidor
+
+POLY también corre en un servidor Linux arm64 gratis (Oracle Cloud «Always Free») con pantalla virtual, y se ve desde el navegador a través de un túnel de Cloudflare. Guía: [`docs/SERVIDOR.md`](docs/SERVIDOR.md). En el servidor:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/samiljimenezy/Poly/main/tools/servidor/poly-servidor.sh -o poly-servidor.sh
+bash poly-servidor.sh instalar
+```
+
+Paquete de servidor: `bash scripts/dist-servidor.sh arm64` → `dist/POLY-<versión>-linux-arm64.tar.gz`.
+
 ## Uso rápido
 
 0. **Up/Down** (pantalla de inicio): **piloto de prueba con dinero ficticio**. Eliges una moneda (BTC, ETH o SOL), qué % del saldo usa en cada compra y a cuántos segundos del cierre decide; POLY intenta comprar solo, en cada ventana de 5 minutos, el lado que ve más probable (aunque el análisis de ventaja diga NO OPERAR) y lo registra todo: qué previó, qué compró, por qué, cuánto costó y cómo terminó. La **cuenta ficticia** separa capital aportado, saldo disponible, dinero en operaciones abiertas, valor estimado y ganancia realizada/no realizada. «Exportar historial» guarda CSV o JSON. La «Vista técnica» (plegada) conserva la predicción detallada, el libro, los gráficos, la compra manual y el marcador. No opera con dinero real.

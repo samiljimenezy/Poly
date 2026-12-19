@@ -2,7 +2,7 @@
  * Proceso principal de Electron. Responsabilidades: ventana segura, base de datos en userData,
  * validación IPC, diálogos del sistema y ciclo de vida. La lógica vive en src/services.
  */
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerSaveBlocker, session, shell, Tray } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerSaveBlocker, screen, session, shell, Tray } from 'electron';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -50,6 +50,12 @@ let quitting = false;
 let awakeId: number | null = null;
 /** Arrancado por Windows al iniciar sesión: empieza oculto en la bandeja. */
 const startHidden = process.argv.includes('--recolector');
+/** Modo servidor (Linux sin escritorio, pantalla virtual): sin bandeja, ventana a pantalla completa y cierre ordenado con SIGTERM. */
+const serverMode = process.argv.includes('--servidor') || process.env.POLY_SERVIDOR === '1';
+if (serverMode) {
+  // systemd detiene el servicio con SIGTERM: se cierra como «Salir» para guardar la base.
+  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { quitting = true; app.quit(); });
+}
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -124,6 +130,7 @@ async function recoverDamagedDb(problem: string, wasm: Uint8Array): Promise<bool
 
 async function start() {
   Menu.setApplicationMenu(null);
+  if (serverMode) log('info', `modo servidor (${process.platform}-${process.arch}): sin bandeja, ventana a pantalla completa`);
   const wasm = fs.readFileSync(path.join(__dirname, 'sql-wasm.wasm'));
   if (fs.existsSync(dbPath)) {
     const check = await checkDbFile(dbPath, wasm);
@@ -399,6 +406,8 @@ function modelsFolder() {
 
 /** Modo recolector: bandeja junto al reloj, sin suspensión e inicio con Windows (según los ajustes). */
 function applyCollector(cfg: CollectorConfig) {
+  // En el servidor no hay bandeja ni suspensión que evitar: la ventana siempre está abierta en la pantalla virtual.
+  if (serverMode) cfg = { ...cfg, tray: false, keep_awake: false };
   try {
     if (cfg.enabled && cfg.keep_awake) { if (awakeId === null) awakeId = powerSaveBlocker.start('prevent-app-suspension'); }
     else if (awakeId !== null) { powerSaveBlocker.stop(awakeId); awakeId = null; }
@@ -441,6 +450,12 @@ function createWindow() {
       devTools: !app.isPackaged,
     },
   });
+  if (serverMode) {
+    // Ocupa toda la pantalla virtual (no hay gestor de ventanas que la maximice).
+    const fit = () => { const a = screen.getPrimaryDisplay().workArea; win?.setBounds({ x: a.x, y: a.y, width: Math.max(a.width, 1080), height: Math.max(a.height, 680) }); };
+    win.once('ready-to-show', fit);
+    screen.on('display-metrics-changed', fit);
+  }
   win.once('ready-to-show', () => { if (!(startHidden && tray)) win?.show(); });
   // Con la bandeja activa, cerrar la ventana la oculta: POLY sigue recolectando junto al reloj.
   win.on('close', (e) => {
@@ -450,13 +465,22 @@ function createWindow() {
   win.on('closed', () => (win = null));
 }
 
-app.on('window-all-closed', () => {
+/** Guarda y cierra la base una sola vez (al cerrar la última ventana, al «Salir» de la bandeja o con SIGTERM en el servidor). */
+function closeDb() {
+  const d = db;
+  db = null;
   try {
-    db?.close();
+    d?.close();
   } catch (e) {
     log('error', `Cierre de BD: ${(e as Error).message}`);
   }
+}
+
+app.on('window-all-closed', () => {
+  closeDb();
   app.quit();
 });
+// Con app.quit() (bandeja «Salir», SIGTERM) Electron NO emite «window-all-closed»: se guarda aquí.
+app.on('will-quit', closeDb);
 
 process.on('uncaughtException', (e) => log('error', `uncaught: ${e.stack ?? e.message}`));

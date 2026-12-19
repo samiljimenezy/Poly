@@ -1,7 +1,7 @@
 {
   "name": "poly",
   "productName": "POLY",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "POLY — analizador personal de mercados de Polymarket (solo lectura, sin órdenes reales).",
   "author": "POLY",
   "license": "UNLICENSED",
@@ -15,7 +15,8 @@
     "start:demo": "npm run build && electron . --demo",
     "icons": "python3 scripts/make_icons.py",
     "dist:win": "npm run typecheck && npm test && npm run build && electron-builder --win nsis --x64 --publish never",
-    "hash": "node scripts/hash-dist.mjs"
+    "hash": "node scripts/hash-dist.mjs",
+    "dist:servidor": "bash scripts/dist-servidor.sh"
   },
   "devDependencies": {
     "@fontsource/inter": "5.3.2",
@@ -79,6 +80,20 @@
         "from": "tools/poly-modelos",
         "to": "poly-modelos"
       }
-    ]
+    ],
+    "linux": {
+      "target": [
+        {
+          "target": "tar.gz",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "executableName": "poly",
+      "category": "Office",
+      "icon": "build/icon.png",
+      "artifactName": "POLY-${version}-linux-${arch}.${ext}"
+    }
   }
 }

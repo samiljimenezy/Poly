@@ -1,6 +1,18 @@
 # Estado de POLY
 
-**Última actualización:** 2026-12-15 · **Versión actual:** 0.18.0 (esquema SQLite v10, contrato 1.19.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+**Última actualización:** 2026-12-19 · **Versión actual:** 0.19.0 (esquema SQLite v10, contrato 1.19.0, modelo `poly-updown-model-1.1.0`, motor `poly-backtest-1.4.0`)
+
+## Novedades 0.19.0 — POLY 24/7 en un servidor (D46)
+
+| Módulo | Estado | Evidencia |
+|---|---|---|
+| Paquete Linux arm64 para Oracle Cloud Ampere A1 | ✅ compilado (ELF aarch64) · ⏳ ejecutarlo en el servidor del usuario | `releases/0.19.0/POLY-0.19.0-linux-arm64.tar.gz.part1/2` |
+| Modo servidor (`--servidor`): sin bandeja, pantalla completa, cierre con SIGTERM | ✅ probado con el paquete Linux x64 bajo Xvfb, usuario sin privilegios y sandbox | `src/main/main.ts` |
+| Script de instalación (pantalla virtual, visor sólo local, túnel de Cloudflare, servicios) | ✅ shellcheck limpio; descarga + huellas + instalación probadas con un servidor HTTP local; unidades verificadas con `systemd-analyze` · ⏳ systemd real y túnel | `tools/servidor/poly-servidor.sh` |
+| Guardar la base al «Salir» desde la bandeja o con SIGTERM | ✅ corregido (antes no se guardaba) | prueba manual SIGTERM: archivo guardado al cerrar |
+| Pruebas 0.19.0 | ✅ | `npm test` 206/206, typecheck, E2E 46/46 (una corrida falló por la espera del pronóstico simulado; también pasa con la 0.18.0 en la misma corrida) |
+
+Instaladores: Windows `54bcf10cf1de10188c2a649f73c1baed92c26abe02ed05210dcff895aa410e47`, servidor arm64 `5ff72d3e997f2c7d24ba11b1e1459ece061872cac69b6a0c8781197e579547ed`. Guía: `docs/SERVIDOR.md`.
 
 ## Novedades 0.18.0 — correcciones con los datos reales del usuario (D45)
 
